@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Angebot {{ quote.number }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Angebot {{ quote.number }}</h1>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('web.quote_pdf', quote_id=quote.id, inline=1) }}" target="_blank" rel="noopener">Ansehen</a>
+    <a class="btn btn-primary" href="{{ url_for('web.quote_pdf', quote_id=quote.id) }}">PDF herunterladen</a>
+    <a class="btn" href="{{ url_for('web.quote_new', **{'from': quote.id}) }}">Als Vorlage</a>
+  </div>
+</div>
+
+{% if problem %}
+<p class="flash flash-error" role="alert">Integritätsproblem: {{ problem }}. Aus Backup wiederherstellen.</p>
+{% endif %}
+{% if expired %}
+<p class="flash flash-warn">Die Gültigkeit ist am {{ quote.valid_until|de_date }} abgelaufen. Der Status bleibt „Offen“, bis er hier geändert wird.</p>
+{% endif %}
+
+<div class="detail-grid">
+  <section class="card">
+    <h2>Details</h2>
+    <dl class="kv">
+      <dt>Status</dt>
+      <dd>
+        {% if expired %}<span class="badge badge-overdue" title="Gültigkeit abgelaufen, Status noch offen">Abgelaufen</span>
+        {% else %}<span class="badge badge-{{ quote.status }}">{{ quote_status_labels[quote.status] }}</span>{% endif %}
+      </dd>
+      <dt>Betrag</dt><dd><strong>{{ quote.amount_cents|eur }}</strong></dd>
+      <dt>Angebotsdatum</dt><dd>{{ quote.issue_date|de_date }}</dd>
+      <dt>Gültig bis</dt><dd>{{ quote.valid_until|de_date }}</dd>
+      <dt>Leistungsdatum</dt><dd>{{ quote.service_date }}</dd>
+      <dt>Kunde</dt><dd>{{ quote.customer_name }}{% if quote.customer_street %}<br>{{ quote.customer_street }}{% endif %}{% if quote.customer_city %}<br>{{ quote.customer_city }}{% endif %}</dd>
+      {% if items|length > 1 %}
+      <dt>Leistungen</dt>
+      <dd>
+        <ul class="positions">
+          {% for item in items %}
+          <li><span class="num">{{ item.amount_cents|eur }}</span>{{ item.title }}{% if item.description %}<br><span class="muted pre">{{ item.description }}</span>{% endif %}</li>
+          {% endfor %}
+        </ul>
+      </dd>
+      {% else %}
+      <dt>Leistung</dt><dd>{{ quote.title }}{% if quote.description %}<br><span class="muted pre">{{ quote.description }}</span>{% endif %}</dd>
+      {% endif %}
+    </dl>
+  </section>
+
+  <section class="card">
+    <h2>Status</h2>
+    {% if quote.status == 'open' %}
+    <form method="post" action="{{ url_for('web.quote_status', quote_id=quote.id) }}" class="row">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Grund oder Anmerkung <small>(optional, wird protokolliert)</small> <input name="note" maxlength="500"></label>
+      <button class="btn btn-primary" type="submit" name="status" value="accepted">Angenommen</button>
+      <button class="btn" type="submit" name="status" value="rejected">Abgelehnt</button>
+      <button class="btn" type="submit" name="status" value="expired">Abgelaufen</button>
+    </form>
+    <p class="hint">Ein Angebot wird nie von selbst als abgelaufen markiert; nach dem Gültigkeitsdatum wird es nur so angezeigt.</p>
+    {% else %}
+    <details>
+      <summary>Status korrigieren</summary>
+      <form method="post" action="{{ url_for('web.quote_status', quote_id=quote.id) }}" class="row">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Neuer Status
+          <select name="status" required>
+            {% for key, label in quote_status_labels.items() if key != quote.status %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Grund <input name="note" maxlength="500" required></label>
+        <button class="btn" type="submit">Status ändern</button>
+      </form>
+      <p class="hint">Nur für Korrekturen, z. B. wenn der Kunde doch noch zusagt. Alter und neuer Status und der Grund werden protokolliert.</p>
+    </details>
+    {% endif %}
+
+    <h2>Notizen</h2>
+    <form method="post" action="{{ url_for('web.quote_notes', quote_id=quote.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <textarea name="notes" rows="3" maxlength="2000">{{ quote.notes }}</textarea>
+      <button class="btn" type="submit">Notiz speichern</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Archiv</h2>
+    <dl class="kv">
+      <dt>Datei</dt><dd><code>{{ quote.pdf_path }}</code></dd>
+      <dt>SHA-256</dt><dd><code class="hash">{{ quote.pdf_sha256 }}</code>{% if not problem %} <span class="badge badge-paid">geprüft</span>{% endif %}</dd>
+      <dt>Erstellt</dt><dd>am {{ quote.created_at[:10]|de_date }}</dd>
+      <dt>Aufbewahren mindestens bis</dt><dd>{{ quote.retain_until|de_date }}</dd>
+    </dl>
+    <h2>Verlauf</h2>
+    <ul class="events">
+      {% for e in events %}
+      <li><time>{{ e.at[:10]|de_date }} {{ e.at[11:16] }} UTC</time> {{ e.action|event_label }}{% if e.detail %} <span class="muted">{{ e.detail }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock %}

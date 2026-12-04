@@ -41,6 +41,7 @@ Numbers are stable; they are referenced from PRs, code comments and the question
 | 23 | § 13b in foreign currency | done: hint pointing to the BMF average rate (§ 16 Abs. 6 UStG) |
 | 25 | Business share of mixed expenses | done: percentage per document, only that share is deducted |
 | 26 | Wrong uploads on the expense side | done: own invoices refused, near-duplicate hint, voiding in its own block with a reason each way and a `voided` event, payment data kept (GitHub issue #23) |
+| 27 | Angebote part A | done: own tables `quotes`/`quote_events`, own range `A-YYYY-NNN` with gap analysis, archived write-once PDF with checksum, status log in the hash chain, never in any invoice sum or check (GitHub issue #24); **open:** part B, turning a quote into an invoice and the quotes in the Z3 export |
 
 ## What is open
 
@@ -121,6 +122,7 @@ first pass, for the git history:
 | 24 | § 13b hint: no false positive when the document charges VAT | `fix/reverse-charge-false-positive` |
 | 25 | Business share of mixed expenses | `feat/business-share` |
 | 26 | Wrong uploads on the expense side | `fix/expense-void` |
+| 27 | Angebote part A | `feat/quotes` |
 
 ## Questions for the Steuerberater
 
@@ -173,6 +175,13 @@ questions are kept privately outside this repository.
     uploaded document demands erasure (Art. 17 DSGVO), does the retention duty of § 147 AO override
     it (Art. 17 Abs. 3 lit. b DSGVO), and are restricted access or redaction of a copy permissible?
     The tool deletes nothing and takes no position on this yet. (#26)
+12. **§ 19 note on an Angebot.** The tool prints the § 19 note in the current wording on every
+    quote, as on invoices. § 34a Nr. 5 UStDV only requires it on invoices, and no supply has happened
+    yet when the quote is written. Is the note useful there (it tells the customer the price is final,
+    without VAT), or should it go, or be phrased differently? (#27)
+13. **Quote and later invoice differ.** When an accepted quote is invoiced with other positions or
+    amounts (part B), is the quote with its status and the invoice enough, or should the reason for
+    the difference be recorded? (#27)
 
 ### Decided
 
@@ -184,6 +193,14 @@ questions are kept privately outside this repository.
   the limit and refuses a new § 19 invoice when the projection exceeds it. Once the limit is
   crossed, later receipts are taxable even for work done earlier, so an open § 19 invoice is a real
   risk; the exceptions are covered by the override, whose reason is logged. (#20)
+- **Quotes are kept ten years** (issue #24). A sent quote is a Handels- oder Geschäftsbrief with six
+  years (§ 147 Abs. 1 Nr. 3, Abs. 3 AO); the tool uses its one uniform period instead, which covers
+  the six years, keeps an accepted quote as long as the invoice it led to, and avoids a second rule.
+  Drafts that were never sent would not need keeping (Rz. 5); archiving every quote on creation is
+  the simple and safe side. (#27)
+- **Expired quotes are only displayed as expired** (issue #24). A status never changes by itself;
+  an open quote past its validity date is shown as "Abgelaufen" until someone sets a status, which
+  is logged like every other change. (#27)
 - **Cancellation: same number sequence, title "Stornorechnung", document in `invoices`** with a
   negative amount and the refund tracked on it. (#9, CANCELLATION.md)
 
@@ -194,3 +211,4 @@ questions are kept privately outside this repository.
 2. Review against § 34a UStDV, § 19 UStG and the GoBD 2025 (#16–#20).
 3. Second review: hotfix #21, cancellation document #9, external receipts #22, currency hint #23.
 4. Wrong uploads on the expense side (#26, GitHub issue #23).
+5. Angebote part A (#27, GitHub issue #24).

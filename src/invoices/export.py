@@ -214,6 +214,10 @@ def _rows(conn: sqlite3.Connection, table: str, year: str | None) -> list[sqlite
         "events": "invoice_id IN (SELECT id FROM invoices WHERE substr(issue_date, 1, 4) = :year)",
         "expenses": f"substr({booked}, 1, 4) = :year",
         "expense_events": f"expense_id IN (SELECT id FROM expenses WHERE substr({booked}, 1, 4) = :year)",
+        # Quotes have no descriptions or documents in the export yet (issue #24 part B), but a year
+        # export must not carry other years.
+        "quotes": "substr(issue_date, 1, 4) = :year",
+        "quote_events": "quote_id IN (SELECT id FROM quotes WHERE substr(issue_date, 1, 4) = :year)",
     }.get(table) if year else None
     order = "id" if any(c["name"] == "id" for c in conn.execute(f'PRAGMA table_info("{table}")')) else "rowid"
     sql = f'SELECT * FROM "{table}"' + (f" WHERE {where}" if where else "") + f" ORDER BY {order}"
