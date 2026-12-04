@@ -291,3 +291,99 @@ def test_export_with_linked_invoice_stays_valid_against_the_dtd(store, tmp_path)
     # The reused test issues 2026-001 itself.
     invoice_from(s, conn, accepted_quote(s, conn), number="2026-002", number_override="1", number_reason="Test")
     test_index_xml_is_valid_against_the_official_dtd(store, tmp_path)
+
+
+# ── Review fixes: customer, quote status, database rules ─────────────────
+
+
+def test_invoice_for_another_customer_is_refused(store):
+    s, conn = store
+    quote_id = accepted_quote(s, conn)
+    with pytest.raises(archive.ArchiveError, match="nicht an „Möwe & Söhne KG“"):
+        invoice_from(s, conn, quote_id, customer_name="Möwe & Söhne KG")
+    assert quotes.invoices_of(conn, quote_id) == []
+    # Surrounding whitespace is not a different customer.
+    invoice_id = invoice_from(s, conn, quote_id, customer_name="  Nordlicht Werkstatt GmbH ")
+    assert "Anschrift" not in invoice_events(conn, invoice_id)[0]["detail"]
+
+
+def test_different_address_is_allowed_and_recorded(store):
+    s, conn = store
+    quote_id = accepted_quote(s, conn)
+    invoice_id = invoice_from(s, conn, quote_id, customer_street="Kaistraße 1", customer_city="24103 Kiel")
+    detail = invoice_events(conn, invoice_id)[0]["detail"]
+    assert ("Anschrift im Angebot „Hafenstraße 7, 24103 Kiel“, Anschrift der Rechnung „Kaistraße 1, 24103 Kiel“"
+            in detail)
+
+
+@pytest.mark.parametrize("status", ["open", "rejected", "expired"])
+def test_invoiced_quote_stays_accepted(store, status):
+    s, conn = store
+    quote_id = accepted_quote(s, conn)
+    invoice_id = invoice_from(s, conn, quote_id)
+    with pytest.raises(archive.ArchiveError, match="bleibt „Angenommen“"):
+        quotes.set_status(conn, quote_id, status, "Kunde zieht zurück")
+    # The database refuses it too, should the program check be bypassed.
+    with pytest.raises(sqlite3.IntegrityError, match="stays accepted"):
+        with conn:
+            conn.execute("UPDATE quotes SET status = ? WHERE id = ?", (status, quote_id))
+    # Once the invoice is cancelled, the quote status can be corrected again.
+    archive.cancel_unsent(conn, invoice_id, "Auftrag storniert")
+    quotes.set_status(conn, quote_id, status, "Kunde zieht zurück")
+    assert chain.verify_chains(conn) == []
+
+
+def test_database_refuses_a_second_counting_invoice_and_a_reopening(store):
+    s, conn = store
+    quote_id = accepted_quote(s, conn)
+    first = invoice_from(s, conn, quote_id)
+    row = dict(conn.execute("SELECT * FROM invoices WHERE id = ?", (first,)).fetchone())
+    row.update(id=None, number="2026-099", pdf_path="x.pdf")
+    insert = f"INSERT INTO invoices ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})"
+    with pytest.raises(sqlite3.IntegrityError, match="already has an invoice"):
+        with conn:
+            conn.execute(insert, tuple(row.values()))
+    archive.cancel_unsent(conn, first, "Tippfehler")
+    invoice_from(s, conn, quote_id, number="2026-002")
+    with pytest.raises(sqlite3.IntegrityError, match="already has an invoice"):
+        with conn:
+            conn.execute("UPDATE invoices SET status = 'open' WHERE id = ?", (first,))
+
+
+def test_storno_of_a_linked_invoice_frees_the_quote(store):
+    s, conn = store
+    sender = load_sender(s.sender_file)
+    quote_id = accepted_quote(s, conn)
+    first = invoice_from(s, conn, quote_id)
+    archive.set_status(conn, first, "paid", date(2026, 9, 20), payment_method="bank")
+    storno = archive.cancel_invoice(conn, s.archive_dir, first, "Falscher Betrag", sender, s.retention_years,
+                                    issue_date=date(2026, 9, 21))
+    assert conn.execute("SELECT kind, from_quote_id FROM invoices WHERE id = ?", (storno,)).fetchone()[:] == (
+        "cancellation", None)
+    assert quotes.invoice_problem(conn, quote_id) is None
+    invoice_from(s, conn, quote_id, number="2026-003", issue_date="2026-09-21")
+    assert chain.verify_chains(conn) == []
+
+
+@pytest.mark.parametrize("column, value", [
+    ("number", "'2026-900'"), ("amount_cents", "1"), ("kind", "'cancellation'"), ("cancels_invoice_id", "1"),
+    ("payload_json", "'{}'"), ("created_at", "'2000-01-01'"), ("issue_date", "'2026-01-01'"),
+    ("customer_name", "'X'"), ("pdf_sha256", "'0'"), ("retain_until", "'2099-12-31'"), ("from_quote_id", "NULL"),
+])
+def test_recreated_immutability_trigger_keeps_the_old_columns(store, column, value):
+    s, conn = store
+    invoice_id = invoice_from(s, conn, accepted_quote(s, conn))
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        with conn:
+            conn.execute(f"UPDATE invoices SET {column} = {value} WHERE id = ?", (invoice_id,))
+
+
+@pytest.mark.parametrize("name", ["invoices_quote_reference", "invoices_quote_single",
+                                  "invoices_quote_single_reopen", "quotes_invoiced_stay_accepted"])
+def test_dropped_link_trigger_is_reported_and_restored(store, name):
+    s, conn = store
+    with conn:
+        conn.execute(f"DROP TRIGGER {name}")
+    assert chain.verify_chains(conn) == [("Datenbank", f"Schutz-Trigger fehlt: {name}")]
+    db.init_db(conn)
+    assert chain.verify_chains(conn) == []
