@@ -26,6 +26,18 @@
 </p>
 {% endif %}
 
+{% if duplicates %}
+<div class="flash flash-warn" role="status">
+  <p>Möglicherweise schon erfasst. Ein erneut heruntergeladenes PDF hat oft andere Bytes und wird deshalb nicht als Duplikat abgelehnt:</p>
+  <ul>
+    {% for d in duplicates %}
+    <li><a href="{{ url_for('web.expense_detail', expense_id=d.id) }}">Beleg {{ d.id }}</a>: {{ d.vendor or '–' }}{% if d.invoice_number %}, {{ d.invoice_number }}{% endif %}{% if d.amount_cents %}, {{ d.amount_cents|eur }}{% endif %}{% if d.expense_date %}, {{ d.expense_date|de_date }}{% endif %} ({{ d.reason }})</li>
+    {% endfor %}
+  </ul>
+  <p>Ist es derselbe Beleg, diesen hier verwerfen (unten). Zwei echte Käufe mit gleichem Betrag am selben Tag sind möglich; dann einfach speichern.</p>
+</div>
+{% endif %}
+
 <div class="detail-grid">
   <section class="card">
     <h2>Buchung</h2>

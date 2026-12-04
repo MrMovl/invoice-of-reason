@@ -558,6 +558,12 @@ def expense_upload():
         return redirect(url_for("web.expense_detail", expense_id=created[0]))
     if created:
         flash(f"{len(created)} Belege hochgeladen. Bitte die erkannten Werte prüfen.", "ok")
+        for exp_id in created:
+            row = _get_expense(exp_id)
+            if expenses.near_duplicates(conn, row):
+                flash(Markup('<a href="{}">{}</a>: möglicherweise schon erfasst, bitte prüfen.').format(
+                    url_for("web.expense_detail", expense_id=exp_id),
+                    row["vendor"] or row["original_filename"]), "warn")
     return redirect(url_for("web.expense_list", review=1 if created else None))
 
 
@@ -612,6 +618,7 @@ def expense_detail(expense_id: int, form=None):
                            invoice=invoice, invoice_error=invoice_error,
                            review_late=expenses.review_overdue(row), review_days=expenses.REVIEW_DAYS,
                            categories=_categories(conn), next_review=next_review,
+                           duplicates=expenses.near_duplicates(conn, row),
                            today=date.today().isoformat())
 
 

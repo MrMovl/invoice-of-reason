@@ -205,6 +205,31 @@ def store_upload(
     return expense_id
 
 
+def near_duplicates(conn: sqlite3.Connection, row) -> list[dict]:
+    """Other non-void expenses that look like the same document: same vendor and invoice number,
+    or same amount and document date. Catches a re-downloaded PDF whose bytes differ, which the
+    hash check cannot see. Only a warning: two real purchases can share an amount and a day."""
+    if row["status"] == "void":
+        return []
+    found = {}
+    if row["vendor"].strip() and row["invoice_number"].strip():
+        for other in conn.execute(
+            "SELECT id, vendor, invoice_number, expense_date, amount_cents FROM expenses"
+            " WHERE id != ? AND status != 'void' AND lower(trim(vendor)) = lower(trim(?))"
+            " AND lower(trim(invoice_number)) = lower(trim(?)) ORDER BY id",
+            (row["id"], row["vendor"], row["invoice_number"]),
+        ):
+            found[other["id"]] = {**dict(other), "reason": "gleicher Lieferant und gleiche Rechnungsnummer"}
+    if row["amount_cents"] and row["expense_date"]:
+        for other in conn.execute(
+            "SELECT id, vendor, invoice_number, expense_date, amount_cents FROM expenses"
+            " WHERE id != ? AND status != 'void' AND amount_cents = ? AND expense_date = ? ORDER BY id",
+            (row["id"], row["amount_cents"], row["expense_date"]),
+        ):
+            found.setdefault(other["id"], {**dict(other), "reason": "gleicher Betrag und gleiches Rechnungsdatum"})
+    return [found[k] for k in sorted(found)]
+
+
 def charged_vat(invoice: einvoice.EInvoice | None, text: str) -> str:
     """The VAT rate the document charges ("19 %"), or '' if it charges none.
 
