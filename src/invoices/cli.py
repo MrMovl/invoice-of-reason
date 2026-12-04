@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import archive, backup, chain, db, expenses, export, quotes, system, yearlock
+from . import archive, auditors, backup, chain, db, expenses, export, quotes, system, yearlock
 from .config import load_settings
 
 
@@ -38,6 +38,7 @@ def cmd_verify(_args) -> int:
     s = load_settings()
     conn = db.connect(s.db_path)
     db.init_db(conn)
+    auditors.expire_due(conn)  # a regular run also logs an auditor account that has expired
     count = conn.execute("SELECT COUNT(*) FROM invoices").fetchone()[0]
     expense_count = conn.execute("SELECT COUNT(*) FROM expenses").fetchone()[0]
     problems = archive.verify_all(conn, s.archive_dir) + quotes.verify_all(conn, s.archive_dir) \
@@ -246,6 +247,55 @@ def cmd_years(_args) -> int:
     return 0
 
 
+def cmd_auditor_create(args) -> int:
+    """Create a read-only auditor account (GOBD.md item 11) and print its password once."""
+    import os
+
+    conn = _open_db()
+    try:
+        until = auditors.parse_valid_until(args.until)
+        years = auditors.parse_years(args.years or "")
+        password = auditors.create(conn, args.username, until, years, os.environ.get("INVOICES_USERNAME", ""))
+    except ValueError as e:  # ArchiveError is a ValueError
+        print(f"FEHLER: {e}", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    print(f"OK: Prüferzugang {args.username} angelegt, gültig bis {until.isoformat()}, "
+          f"Jahre: {', '.join(years) if years else 'alle'}.")
+    print(f"Passwort (wird nur jetzt angezeigt): {password}")
+    return 0
+
+
+def cmd_auditor_revoke(args) -> int:
+    conn = _open_db()
+    try:
+        auditors.revoke(conn, args.username, args.reason or "")
+    except ValueError as e:
+        print(f"FEHLER: {e}", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    print(f"OK: Prüferzugang {args.username} widerrufen. Laufende Sitzungen enden mit der nächsten Anfrage.")
+    return 0
+
+
+def cmd_auditors(_args) -> int:
+    conn = _open_db()
+    try:
+        auditors.expire_due(conn)
+        accounts = auditors.all_accounts(conn)
+    finally:
+        conn.close()
+    if not accounts:
+        print("Keine Prüferzugänge.")
+    for a in accounts:
+        ended = f" seit {a.ended_at}" if a.ended_at else ""
+        print(f"{a.username}: {auditors.STATE_LABELS[a.state]}{ended}, gültig bis {a.valid_until}, "
+              f"Jahre: {', '.join(a.years) if a.years else 'alle'}, angelegt {a.created_at}")
+    return 0
+
+
 def _year(value: str) -> str:
     if not re.fullmatch(r"\d{4}", value):
         raise argparse.ArgumentTypeError("Jahr als JJJJ angeben")
@@ -305,6 +355,18 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_unlock_year)
 
     sub.add_parser("years", help="Abgeschlossene und wieder geöffnete Jahre anzeigen").set_defaults(func=cmd_years)
+
+    p = sub.add_parser("auditor-create", help="Nur lesenden Prüferzugang für eine Außenprüfung anlegen (Z1)")
+    p.add_argument("username", help="Benutzername des Prüfers, z. B. pruefer-2026")
+    p.add_argument("--until", required=True, metavar="JJJJ-MM-TT",
+                   help=f"Letzter gültiger Tag, höchstens {auditors.MAX_DAYS} Tage im Voraus")
+    p.add_argument("--years", metavar="JJJJ,JJJJ", help="Nur diese Jahre zeigen (Standard: alle)")
+    p.set_defaults(func=cmd_auditor_create)
+    p = sub.add_parser("auditor-revoke", help="Prüferzugang widerrufen")
+    p.add_argument("username")
+    p.add_argument("--reason", help="Grund, z. B. „Prüfung beendet“")
+    p.set_defaults(func=cmd_auditor_revoke)
+    sub.add_parser("auditors", help="Prüferzugänge und ihren Stand anzeigen").set_defaults(func=cmd_auditors)
 
     p = sub.add_parser("restore", help="Backup in ein leeres Datenverzeichnis wiederherstellen")
     p.add_argument("file")
