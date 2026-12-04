@@ -13,7 +13,10 @@ TABLE_NAMES = {
     "system_events": "Systemprotokoll",
     "control_runs": "Kontrollprotokoll",
     "external_receipts": "Umsätze außerhalb des Programms",
+    "quote_events": "Angebotsverlauf",
 }
+# How a record is named in a finding: label and the column that identifies it.
+RECORD_LABELS = {"invoices": ("Rechnung", "number"), "expenses": ("Beleg", "id"), "quotes": ("Angebot", "number")}
 
 
 def verify_chains(conn: sqlite3.Connection) -> list[tuple[str, str]]:
@@ -45,8 +48,7 @@ def _verify_table(conn: sqlite3.Connection, table: str) -> list[tuple[str, str]]
 
 
 def _verify_states(conn: sqlite3.Connection, table: str, record_table: str, ref: str) -> list[tuple[str, str]]:
-    label = "Rechnung" if record_table == "invoices" else "Beleg"
-    key = "number" if record_table == "invoices" else "id"
+    label, key = RECORD_LABELS[record_table]
     latest = {
         r[ref]: r["state_hash"] for r in conn.execute(
             f"SELECT {ref}, state_hash FROM {table} WHERE id IN (SELECT MAX(id) FROM {table} GROUP BY {ref})")
