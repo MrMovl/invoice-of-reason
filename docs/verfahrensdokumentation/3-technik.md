@@ -337,8 +337,9 @@ Geschäftsdaten) enthält
 
 - Zeilenkennungen (`keys`), die über die Jahre gleich bleiben, mit Seite (Einnahme/Ausgabe),
 - je Vordruckjahr die Zeilennummer und den Zeilentext wie gedruckt, mit Quelle (BMF-Schreiben,
-  Vordruckkennung, URL); Zeilennummern ändern sich zwischen den Jahren (2026 verschiebt eine neue
-  Zeile 27 alle Ausgabenzeilen ab „Waren“ um eins),
+  Vordruckkennung, URL); Zeilennummern ändern sich zwischen den Jahren (2026 kommt eine neue
+  Zeile 27 hinzu: „Waren“ rückt um zwei Zeilen von 27 auf 29 hinter den Übertrag in Zeile 28, alle
+  Ausgabenzeilen ab „Bezogene Fremdleistungen“ um eine; die Zeilen 12, 13 und 23 bleiben),
 - die Zuordnung der Kategorien zu Zeilenkennungen, ohne Beachtung von Groß- und Kleinschreibung,
 - die Regeln für Einnahmen, Erstattungen und Kategorien ohne Zuordnung,
 - eine Versionskennung (`version`), die bei jeder Änderung erhöht wird und auf der Seite und im
@@ -360,9 +361,9 @@ Programmversion jederzeit wieder ergibt.
 | `reisenebenkosten` | 44 | 45 | Übernachtung, Hotel |
 | `fortbildung` | 45 | 46 | Fortbildung, Weiterbildung |
 | `beratung` | 46 | 47 | Steuerberatung, Rechtsberatung, Buchführung |
-| `beitraege` | 49 | 50 | Versicherung, Versicherungen, Beiträge, Gebühren |
+| `beitraege` | 49 | 50 | Versicherung, Versicherungen, Beiträge |
 | `edv` | 50 | 51 | Hosting, EDV |
-| `arbeitsmittel` | 51 | 52 | Büro, Bürobedarf, Büromaterial, Porto, Fachliteratur |
+| `arbeitsmittel` | 51 | 52 | Bürobedarf, Büromaterial, Porto, Fachliteratur |
 | `werbekosten` | 54 | 55 | Werbung, Werbekosten |
 | `umsatzsteuer` | 58 | 59 | Umsatzsteuer, Umsatzsteuer § 13b |
 | `uebrige` | 60 | 61 | jede andere Kategorie (gekennzeichnet als „nicht zugeordnet“) |
@@ -383,6 +384,12 @@ früher ist kein Vordruck hinterlegt.
 - Ausgaben: bezahlte, nicht verworfene Belege ohne Anlagegut-Markierung nach Buchungsjahr, mit dem
   betrieblichen Anteil (`deductible_sql`), in die Zeile ihrer Kategorie. Als Kleinunternehmer mit
   dem Bruttobetrag (Anleitung vor Zeile 24).
+- Kleinunternehmerregelung entfallen (`turnover.status` meldet für das Jahr einen Verlust, durch den
+  Vorjahresumsatz oder die Grenze des Jahres): Die Einnahmen bekommen keine Zeilennummer, die
+  Seite zeigt eine blockierende Meldung („Zeilen 15–17 statt 12“), der Export lässt `line` leer
+  und nennt den Grund in `note`.
+- Umsatzsteuerzahlungen vom 1. bis 10. Januar: nicht blockierender Hinweis auf den
+  10-Tages-Zeitraum (§ 11 Abs. 2 Satz 2 EStG), gebucht bleibt nach Zahlungsdatum.
 - Keine Zeile, nur Hinweise: Anlagegüter (AfA über die Anlage AVEÜR, Zeilen 31–33 bzw. 32–34),
   Privatanteile, die § 13b-Bemessungsgrundlage (die gezahlte Steuer ist ein eigener Beleg mit der
   Kategorie „Umsatzsteuer“), Umsätze außerhalb des Programms und Zeile 13.
@@ -391,7 +398,7 @@ früher ist kein Vordruck hinterlegt.
 
 **Abstimmung** (`euer.reconcile`): Summe der Einnahmenzeilen = Einnahmen − Erstattungen, Summe der
 Ausgabenzeilen = Ausgaben, Differenz = Überschuss vor AfA der Übersicht, centgenau. Das Ergebnis
-steht auf der Seite; der Datenexport bricht bei einer Differenz ab. Tests decken gemischte,
+steht auf der Seite. Bei einer Differenz wird der Datenexport trotzdem erstellt (die Datenüberlassung ist Pflicht), aber ohne die beiden Tabellen der Auswertung; README.txt nennt den Grund. Tests decken gemischte,
 verworfene und offene Belege, Anlagegüter, Erstattungen und § 13b ab.
 
 **Datenexport:** `euer_zeilen.csv` (Summe je Jahr und Zeile, Zahl der Belege, davon nicht

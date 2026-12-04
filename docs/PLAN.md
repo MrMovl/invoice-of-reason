@@ -155,7 +155,7 @@ on the page "Jahre" → "Anlage EÜR" (`/jahre/<year>/euer`) with a drill-down p
   of their category. Unknown categories go to `rules.fallback` (übrige unbeschränkt abziehbare
   Betriebsausgaben) and are marked. Assets, private shares, the § 13b tax base and external
   receipts are notes only. `euer.reconcile` compares the line totals with `cash_summary`; the page
-  shows the result, and the export refuses to run on a difference.
+  shows the result; on a difference the export still runs but leaves out the two analysis tables and names the problem in README.txt. A year in which § 19 UStG no longer applies (`turnover.status`: lost) gets no line 12: a blocking error on the page and an empty line plus `note` in the export. Umsatzsteuer payments dated 1 to 10 January get a hint about the 10-day rule (§ 11 Abs. 2 Satz 2 EStG).
 - **No fallback to another form year:** a tax year without its form in the TOML shows the sums by
   key without line numbers and a clear message. Adding a year means copying the lines from the
   new BMF form, with the source, and a test.

@@ -28,7 +28,7 @@ Numbers are stable; they are referenced from PRs, code comments and the question
 | 10 | Hash chain, trigger check | done: all logs chained, record states sealed, triggers restored and logged |
 | 11 | Read-only auditor login (Z1) | **open, optional:** the Z3 export usually suffices at this size |
 | 12 | Lock a year after the EÜR is filed | done: `locked_years` (append-only, hash chain), lock (refused while unreviewed uploads count in the year) and unlock with a reason on the "Jahre" page and the CLI, both in the system log; a locked year refuses changes to its figures in Python and in triggers, corrections in an open year stay possible; a reopened year is flagged on every page; state in the overviews, the report and the Z3 export |
-| 13 | Map categories to Anlage-EÜR lines (Rz. 97) | done: lines and texts per form year as data (`euer_zeilen.toml`, forms 2025 and 2026 checked against the BMF forms, sources cited; no form for 2024 and earlier, shown as missing instead of borrowed), categories to lines with a marked fallback, page "Anlage EÜR" per year with drill-down, reconciled to the cent with the overview, in the Z3 export (`euer_zeilen`, `euer_belege`); no migration, the mapping version is in the docs and on page and export; **open:** questions 16–21 below |
+| 13 | Map categories to Anlage-EÜR lines (Rz. 97) | done: lines and texts per form year as data (`euer_zeilen.toml`, forms 2025 and 2026 checked against the BMF forms, sources cited; no form for 2024 and earlier, shown as missing instead of borrowed), categories to lines with a marked fallback, page "Anlage EÜR" per year with drill-down, reconciled to the cent with the overview, in the Z3 export (`euer_zeilen`, `euer_belege`); no migration, the mapping version is in the docs and on page and export; **open:** questions 16–23 below |
 | 14 | Persistent login log | **open, optional** |
 | 15 | Issue e-invoices (ZUGFeRD/Factur-X) | **open, optional:** Kleinunternehmer are exempt (§ 34a UStDV); needed once the business leaves § 19, together with VAT support. Needs a spike: PDF/A-3 from reportlab plus `factur-x` on armv7 |
 | 16 | § 19 note in the 2025 wording (§ 34a Nr. 5 UStDV) | done; invoices created earlier keep the old sentence |
@@ -206,14 +206,22 @@ questions are kept privately outside this repository.
     (Betriebseinnahmen als Kleinunternehmer) of the year it is paid, since the Anleitung asks there
     for the "tatsächlich vereinnahmten Gesamtbetrag". The Anleitung says nothing about refunds.
     Is netting them in line 12 right, or should a refund be a Betriebsausgabe (line 60 in 2025,
-    61 in 2026)? The profit is the same; the reported receipts differ. (#13)
+    61 in 2026)? The profit is the same; the reported receipts differ. Two consequences of netting:
+    line 12 can turn negative in a year with refunds but few receipts, and line 12 is the turnover
+    the tax office sees for § 19 UStG, so netting lowers it, while the tool's limit monitor counts
+    the receipts without deducting refunds. (#13)
 17. **§ 13b tax of a Kleinunternehmer.** The tool expects the VAT paid to the Finanzamt on § 13b
     purchases to be booked as its own expense with the category "Umsatzsteuer" and maps it to
     "An das Finanzamt gezahlte und ggf. verrechnete Umsatzsteuer" (line 58 in 2025, 59 in 2026) in
     the year of payment. The Anleitung only speaks of tax paid "aufgrund der
     Umsatzsteuervoranmeldungen oder aufgrund der Umsatzsteuerjahreserklärung", which fits the
     § 18 Abs. 4a UStG declaration. Is that line right, and is the purchase itself correctly entered
-    with its net invoice amount (no VAT on the invoice) in the line of its category? (#13)
+    with its net invoice amount (no VAT on the invoice) in the line of its category? The Anleitung
+    to that line names the 10-day rule of § 11 Abs. 2 Satz 2 EStG: a Vorauszahlung due and paid
+    within ten days after the turn of the year belongs to the previous year. The tool books by
+    payment date and only shows a non-blocking hint for Umsatzsteuer payments dated 1 to 10
+    January. Is a hint enough, or should such a payment be moved to the previous year, and does
+    the rule apply to the § 13b declaration of a Kleinunternehmer at all? (#13)
 18. **Hosting and other running IT costs.** Hosting, servers and domains are mapped to "Laufende
     EDV-Kosten (z. B. Beratung, Wartung, Reparatur)" (line 50/51). Is that the intended line, or do
     they belong in "Übrige unbeschränkt abziehbare Betriebsausgaben" (60/61) or "Miete/Leasing für
@@ -221,8 +229,13 @@ questions are kept privately outside this repository.
 19. **Hardware under the GWG limit.** Hardware not marked as an asset is mapped to "Aufwendungen für
     geringwertige Wirtschaftsgüter nach § 6 Abs. 2 EStG" (36/37). Is that right for every
     independently usable item up to 800 € net, also below 250 € (the Anleitung requires a separate
-    register only above 250 €), and how does the one-year useful life for computer hardware (BMF
-    26.02.2021) fit with it? Accessories that are not independently usable would belong elsewhere. (#13)
+    register only above 250 €), and how does the one-year useful life for computer hardware
+    (BMF-Schreiben vom 22.02.2022) fit with it? Accessories that are not independently usable would
+    belong elsewhere. A GWG with a business share below 100 % enters the GWG line with that share
+    only. Is that right, or is the usual treatment for business assets used privately to be
+    applied: the full cost in the GWG line and the private use as a Nutzungsentnahme (line 21,
+    "Sonstige Sach-, Nutzungs- und Leistungsentnahmen"), and nothing at all below 10 % business
+    use (no Betriebsvermögen)? (#13)
 20. **Software and tools left unmapped.** "Software" (subscriptions, or licences bought outright as
     immaterielle Wirtschaftsgüter) and "Werkzeug" have no clear line, so they land in the fallback
     line with a marker. Which lines should they use: software subscriptions in "Laufende
@@ -231,6 +244,17 @@ questions are kept privately outside this repository.
     Nr. 1 und 2 sowie Satz 2 UStG" is not filled by the tool. Which receipts of a Kleinunternehmer
     belong there, for example services to businesses abroad (place of supply outside Germany), and
     should the tool mark such invoices? (#13)
+22. **Losing § 19 UStG and the Anlage EÜR.** When the previous year's turnover exceeded 25,000 € or
+    the current year's limit was crossed, the tool leaves line 12 empty, shows a blocking error and
+    marks the export: receipts then belong in lines 15 to 17, partly with VAT the tool does not
+    compute. In the year the 100,000 € limit is crossed, which receipts stay in line 12 (those
+    before the crossing receipt) and which go to line 15 with VAT in line 17? What else changes for
+    that year (Vorsteuer in line 57/58, Umsatzsteuer-Voranmeldungen)? (#13)
+23. **"Büro" and "Gebühren".** These categories are left unmapped (fallback line with a marker):
+    "Büro" may be office supplies (Arbeitsmittel, line 51/52) or office rent (Raumkosten, line
+    39/40), and "Gebühren" may be bank fees (usually übrige, 60/61) or public fees (Beiträge,
+    Gebühren, Abgaben, 49/50). Which lines are right, and should the tool ask for more specific
+    category names instead? (#13)
 
 ### Decided
 

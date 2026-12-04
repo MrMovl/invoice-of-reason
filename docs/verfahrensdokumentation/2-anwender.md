@@ -448,6 +448,14 @@ abgleichen (Teil 5.2), Kategorien kontrollieren.
   - Zeile 13 („davon nicht steuerbare Umsätze …“) füllt das Programm nicht aus.
   - Umsätze außerhalb des Programms (2.10): Ihre Einnahmen und Ausgaben stammen aus den
     Aufzeichnungen dieser Tätigkeiten (Teil 6).
+- **Kleinunternehmerregelung entfallen:** Lag der Umsatz des Vorjahres über 25.000 € oder wurde
+  im Jahr die Grenze überschritten (2.1), füllt das Programm Zeile 12 nicht, sondern zeigt eine
+  rote Meldung: Die Einnahmen gehören dann in die Zeilen 15–17, teils mit Umsatzsteuer. Nicht
+  übertragen, mit der Steuerberatung klären.
+- **Umsatzsteuer, gezahlt vom 1. bis 10. Januar:** Die Seite weist auf den 10-Tages-Zeitraum hin
+  (§ 11 Abs. 2 Satz 2 EStG): Eine um den Jahreswechsel fällige Vorauszahlung für das Vorjahr kann
+  ins Vorjahr gehören. Das Programm bucht nach Zahlungsdatum; die Zuordnung klärt die
+  Steuerberatung.
 - **Jahr ohne hinterlegten Vordruck:** Die Seite sagt das deutlich und zeigt die Beträge nur nach
   Bereichen, ohne Zeilennummer. Dann die Zeilen selbst nach dem Vordruck des Jahres zuordnen oder
   das Programm um den Vordruck ergänzen lassen.
