@@ -8,7 +8,8 @@ nummerierte Migrationen `MIGRATIONS`).
 | Modul | Aufgabe |
 |---|---|
 | `web.py`, `templates/` | Weboberfläche, Formulare, Anzeige |
-| `auth.py` | Anmeldung, CSRF-Schutz, Sperre nach Fehlversuchen |
+| `auth.py` | Anmeldung, CSRF-Schutz, Sperre nach Fehlversuchen, Konto und Rolle |
+| `loginlog.py` | Anmeldeprotokoll mit Obergrenze für wiederholte Fehlversuche (`login_events`) |
 | `archive.py` | Rechnungen: Nummernkreis, Erstellen, Status, Notizen, Prüfsummen |
 | `quotes.py` | Angebote: eigener Nummernkreis, Erstellen, Status, Notizen, Prüfsummen |
 | `pdf.py` | Erzeugung des Rechnungs-PDF, auch für Stornorechnungen und Angebote |
@@ -173,6 +174,87 @@ wechseln sich je Jahr ab (Trigger `locked_years_alternate`); Änderungen und Lö
 Anfüge-Trigger. Jeder Schritt steht zusätzlich als `year_locked` bzw. `year_unlocked` im
 Systemprotokoll. Bedienung und Wirkung: Teil 2.13.
 
+### login_events – Anmeldeprotokoll (nur anfügbar)
+
+| Feld | Bedeutung |
+|---|---|
+| `id` | laufende Nummer, lückenlos |
+| `at` | Zeitpunkt (UTC); bei einem Sammeleintrag der letzte zusammengefasste Versuch |
+| `first_at` | nur bei einem Sammeleintrag: der erste zusammengefasste Versuch (UTC) |
+| `event` | `login_ok` Anmeldung, `login_failed` Fehlversuch, `login_locked` Versuch während der Sperre nach 5 Fehlversuchen (Passwort wird nicht geprüft), `logout` Abmeldung, `session_expired` Anfrage mit abgelaufener Sitzung, `session_rejected` Anfrage mit ungültig signiertem Sitzungs-Cookie |
+| `account` | Name des Kontos, nur wenn es ein bekanntes Konto ist; sonst leer |
+| `role` | Rolle des Kontos: `owner` (Unternehmer); vorgesehen für einen nur lesenden Prüferzugang (Z1): `auditor` |
+| `ip` | Netz der IP-Adresse des Clients, gekürzt: IPv4 auf /24 (`192.0.2.0/24`), IPv6 auf /48 |
+| `user_agent` | Kennung des Browsers, höchstens 120 Zeichen, ohne Steuerzeichen |
+| `count` | Anzahl der Versuche, für die der Eintrag steht (1 oder mehr bei einem Sammeleintrag) |
+| `detail` | `unbekannter Benutzername`, `Sammeleintrag` oder `Sammeleintrag über alle Adressen (Obergrenze je Stunde erreicht)` |
+| `hash` | Glied der Hash-Kette (3.4) |
+
+Kein Buchungsbeleg und keine Aufzeichnung der Buchführung, sondern Nachweis des Zugriffsschutzes
+(Rz. 103, Teil 4.2) und Teil des internen Kontrollsystems (Teil 5). Anzeige: Seite
+„Anmeldeprotokoll“ (Link auf der Backups-Seite).
+
+**Was nie gespeichert wird.** Kein Passwort und kein Teil davon, auch nicht bei einem Fehlversuch.
+Ein Benutzername wird nur gespeichert, wenn er zu einem bekannten Konto gehört: Ein falsch
+eingegebener Name kann ein versehentlich ins falsche Feld getipptes Passwort sein, und Eingaben
+Fremder gehören nicht in eine unveränderbare Tabelle. Unbekannte Namen erscheinen nur als Hinweis
+`unbekannter Benutzername`.
+
+**Ein Schreibfehler verhindert keine Anmeldung.** Einträge werden über eine eigene, kurze
+Datenbankverbindung geschrieben, die höchstens 2 Sekunden auf die Schreibsperre eines anderen
+Schreibvorgangs wartet (eine andere Anfrage, eine Migration, die Kommandozeile; Sicherungen lesen
+nur und sperren nicht). Die programminterne Sperre für die Zähler wird dabei nicht gehalten, so
+dass gleichzeitige Anfragen nicht nacheinander warten: Jede Anmeldung wartet höchstens diese
+2 Sekunden. Schlägt das Schreiben fehl, steht `login log write failed: …` im Journal (stderr), die
+Anmeldung läuft weiter, und die Einträge bleiben im Speicher und werden mit dem nächsten Eintrag
+geschrieben, mit ihrem ursprünglichen Zeitpunkt (ihre `id` ist dann höher als die später
+eingetretener Ereignisse). Verloren gehen sie nur bei einem Neustart des Programms, solange sie
+noch nicht geschrieben sind, oder wenn mehr als 200 Einträge warten, weil die Datenbank länger
+nicht beschreibbar ist; dann werden die ältesten verworfen und `login log dropped …` steht im
+Journal.
+
+**Obergrenze bei wiederholten Fehlversuchen.** Damit ein Angriff mit vielen Versuchen die Datenbank
+nicht unbegrenzt wachsen lässt, gilt für Fehlversuche, Versuche während der Sperre und abgewiesene
+Sitzungen (jeweils getrennt):
+
+1. Der erste Versuch eines Clients (IP-Adresse) wird sofort eingetragen. Weitere Versuche desselben
+   Clients innerhalb von 60 Sekunden werden im Speicher gezählt und danach als **ein
+   Sammeleintrag** mit `count`, `first_at` und `at` geschrieben. Da Einträge nicht geändert werden
+   können, ist der Zähler ein eigener, zweiter Eintrag.
+2. Hat das Programm in der letzten Stunde bereits 60 solcher Einträge geschrieben (gezählt im
+   Speicher seit dem Start; verteilter Angriff von vielen Adressen), teilen sich neue Versuche aller Clients einen Sammeleintrag je Ereignis und
+   Stunde, ohne Netz.
+3. Geschrieben wird ein Sammeleintrag beim nächsten Ereignis nach Ablauf seines Zeitfensters, bei
+   jeder Anmeldung und Abmeldung und beim Öffnen des Anmeldeprotokolls.
+
+Ein ununterbrochener Angriff erzeugt damit rund 60 Einträge je Stunde, höchstens etwa 1.500 am
+Tag (einige hundert Kilobyte); kein Versuch geht verloren, er wird nur zusammengefasst. Ausnahme: Zählerstände, die beim Neustart des
+Programms noch im Speicher sind, gehen verloren; jeder einzelne Fehlversuch steht ohnehin mit
+voller IP-Adresse im Journal (`login failed ip=…`, 4.1), das fail2ban auswertet. Die Sperre nach
+5 Fehlversuchen je Client (4.2) und fail2ban begrenzen die Versuche zusätzlich.
+
+**Sitzungsende.** Eine abgelaufene Sitzung ist nur erkennbar, wenn der Browser das Cookie noch
+sendet; meist verwirft er es selbst nach 12 Stunden, dann entsteht kein Eintrag. Ein Cookie mit
+falscher Signatur (gefälscht oder mit einem alten Schlüssel signiert) ergibt `session_rejected`.
+Das Cookie wird danach verworfen, so dass derselbe Vorgang einmal protokolliert wird.
+
+**IP-Adressen und Datenschutz.** IP-Adressen sind personenbezogene Daten (Art. 4 Nr. 1 DSGVO),
+betroffen sind der Unternehmer selbst und Fremde, die sich anzumelden versuchen. Das Programm löscht
+nichts, auch nicht im Anmeldeprotokoll. Deshalb wird von Anfang an nur so viel gespeichert, wie
+der Zweck braucht (Datenminimierung, Art. 5 Abs. 1 Buchst. c DSGVO): das Netz statt der Adresse.
+Es reicht, um eigene Anmeldungen (eigener Anschluss, Mobilfunk) von fremden zu unterscheiden und
+einen Angriff zu erkennen, bestimmt aber meist keinen einzelnen Anschluss. Die volle Adresse eines
+Fehlversuchs steht nur im Journal des Servers, das fail2ban braucht; dort gilt die Aufbewahrung
+des Journals (Teil 6), nicht die des Programms. Erfolgreiche Anmeldungen stehen mit voller Adresse
+nirgends im Programm. Rechtsgrundlage: berechtigtes Interesse an der Sicherheit des Systems und am
+Nachweis des Zugriffsschutzes (Art. 6 Abs. 1 Buchst. f DSGVO). Ob die gekürzten Netze ohne
+Löschfrist so bleiben dürfen, ist offen (GOBD.md, Frage 24).
+
+**Kein Teil des Datenexports.** Das Anmeldeprotokoll dokumentiert den Zugriff auf das Programm,
+keine Geschäftsvorfälle, und gehört deshalb nicht zum Datenzugriff nach Rz. 158 ff. Es wird bewusst
+nicht exportiert (`export.NOT_EXPORTED`, Hinweis in `README.txt` des Exports), liegt aber als Teil
+der Datenbank in jeder Sicherung, wird mit ihr geprüft und ist im Programm einsehbar.
+
 ### system_events – Systemprotokoll
 
 | `action` | `detail` |
@@ -236,7 +318,7 @@ Fehler), `app_version`, `hash`. Siehe Teil 5.
 Wer Zugriff auf die Datenbankdatei hat, könnte Trigger entfernen. Deshalb gilt zusätzlich:
 
 - **Kette:** In jeder Protokolltabelle (`events`, `expense_events`, `quote_events`,
-  `system_events`, `control_runs`, `external_receipts`, `locked_years`) ist
+  `system_events`, `control_runs`, `external_receipts`, `locked_years`, `login_events`) ist
   `hash = SHA-256(hash des Eintrags mit id−1 als Hex-Text, beim ersten Eintrag leer || kanonisch(Eintrag ohne hash))`.
 - **Kanonische Form:** JSON-Objekt aller Spalten, Schlüssel sortiert, ohne Felder mit NULL oder
   leerem Text, ohne Leerzeichen zwischen Elementen, UTF-8 ohne Escape von Nicht-ASCII-Zeichen.
@@ -324,6 +406,7 @@ ausgeführter Migrationen. Migrationen ändern nur Struktur oder Format, nie Inh
 | 10 | Tabellen `quotes` und `quote_events` mit Lösch-, Unveränderbarkeits- und Anfüge-Triggern; `quote_events` von Anfang an mit `hash` und `state_hash` Teil der Hash-Kette. Nur neue Tabellen: kein bestehender Datensatz, Hash oder Trigger ändert sich, `invoices verify` bleibt auf einer bestehenden Datenbank grün |
 | 11 | Spalte `from_quote_id` in `invoices` (Verweis auf `quotes`, Vorgabe NULL: die kanonische Form lässt NULL weg, Hashes und `state_hash` bestehender Datensätze bleiben gültig), Index darauf, Trigger `invoices_quote_reference`, `invoices_quote_single`, `invoices_quote_single_reopen` und `quotes_invoiced_stay_accepted`; `invoices_immutable` mit der Spalte neu erstellt |
 | 12 | Tabelle `locked_years` mit Anfüge-Triggern und `locked_years_alternate`, Teil der Hash-Kette; Sperr-Trigger `invoices_locked_year_insert`, `invoices_locked_year_update`, `expenses_locked_year_insert`, `expenses_locked_year_booking`, `expenses_locked_year_reverse_charge`, `external_receipts_locked_year` (3.3 Nr. 8). Nur eine neue Tabelle und neue Trigger: kein bestehender Datensatz, Hash, `state_hash` oder Trigger ändert sich, und ohne Eintrag in `locked_years` greift keiner der neuen Trigger; `invoices verify` bleibt auf einer bestehenden Datenbank grün. Die Trigger-Prüfung und die Wiederherstellung fehlender Trigger beim Start erfassen die neuen Trigger wie alle anderen |
+| 13 | Tabelle `login_events` (Anmeldeprotokoll) mit Anfüge-Triggern, Teil der Hash-Kette, Index auf `at`. Nur eine neue Tabelle: kein bestehender Datensatz, Hash, `state_hash` oder Trigger ändert sich; `invoices verify` bleibt auf einer bestehenden Datenbank grün. `event` hat bewusst keinen CHECK, damit spätere Ereignisse (Prüferzugang) keinen Neuaufbau der Tabelle brauchen; das Programm schreibt nur die bekannten |
 
 ## 3.8 Zuordnung zur Anlage EÜR (Rz. 97)
 

@@ -160,6 +160,31 @@ on the page "Jahre" → "Anlage EÜR" (`/jahre/<year>/euer`) with a drill-down p
   key without line numbers and a clear message. Adding a year means copying the lines from the
   new BMF form, with the source, and a test.
 
+## Login log
+
+GOBD.md item 14. `loginlog.py` writes authentication events to `login_events` (migration 13,
+append-only, hash chain); page "Anmeldeprotokoll" (`/anmeldungen`, linked from Backups).
+
+- **Events:** `login_ok`, `login_failed`, `login_locked` (attempt during the 15-minute lockout,
+  password not checked), `logout`, `session_rejected` (cookie with a bad signature),
+  `session_expired` (only when a browser still sends an expired cookie; usually it drops it).
+- **Columns:** UTC time, `account` and `role` from `auth.account_role` (owner now; the read-only
+  auditor login of item 11 adds its account there and is logged without schema change), IP
+  shortened to /24 or /48, user agent cut to 120 characters, `count`, `first_at`, `detail`.
+  Never a password; a username only when it is a known account (a mistyped name may be a
+  password).
+- **Never breaks or stalls a login:** the in-memory lock guards only the buckets and is never held
+  during database access; each write opens its own connection with a 2 s busy timeout, only when
+  there is a row to write. Errors go to stderr, and the rows are kept (up to 200) and written with
+  the next one. The fail2ban line `login failed ip=<ip>` on stdout is unchanged.
+- **Flood cap:** per client and noisy event, the first in a 60 s window is written, the rest become
+  one summary row with a count, written when the window is over and the next event arrives, on
+  login or logout, and when the page is opened. Above 60 noisy rows in the last hour (counted in memory), all clients
+  share one bucket per event and hour. Pending counts are lost on restart (journald has them).
+- **Hint:** 10 or more failed or refused attempts since the previous successful login show a
+  warning after login and on the page.
+- **Not in the Z3 export** (`export.NOT_EXPORTED`), but in every backup.
+
 ## Cancellation documents
 
 - Cancelling an invoice that was never sent (only while unpaid) stays a status change with a reason.
@@ -261,6 +286,8 @@ Off-site target is intentionally left open; the backup directory is the pickup p
 - Port bound to loopback only; Caddy is the only ingress. Client IP from `X-Real-IP`, which Caddy
   always overwrites; no other forwarding header is trusted.
 - Every failed login logs `login failed ip=<ip>` to journald (tag `invoices`); fail2ban bans on it.
+- Logins, failures, logouts and rejected sessions are kept in the login log (see above), with the
+  IP shortened.
 - Personal data (IBAN, tax number, address) lives only in `config/sender.toml` on the server,
   never in git.
 
@@ -287,6 +314,7 @@ Done:
   log, list and detail pages, and turning an accepted quote into an invoice (linked both ways).
 - Year lock after the EÜR is filed: "Jahre" page and CLI, reason required each way, triggers.
 - Anlage EÜR lines per year with drill-down and in the export, reconciled with the overview.
+- Persistent login log (append-only, hash chain, shortened IPs, flood cap) with a filterable page.
 
 Later (not built), see docs/GOBD.md for the full list:
 - Off-site backup target (decide: see BACKUP.md options).

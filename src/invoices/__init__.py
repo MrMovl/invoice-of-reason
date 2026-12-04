@@ -7,7 +7,7 @@ from datetime import timedelta
 
 from flask import Flask, g
 
-from . import db, system
+from . import db, loginlog, system
 from .config import load_settings
 
 
@@ -46,6 +46,7 @@ def create_app(overrides: dict | None = None) -> Flask:
     settings.archive_dir.mkdir(parents=True, exist_ok=True)
     settings.expenses_dir.mkdir(parents=True, exist_ok=True)
     settings.docs_dir.mkdir(parents=True, exist_ok=True)
+    app.extensions["login_log"] = loginlog.LoginLog(settings.db_path)
 
     @app.teardown_appcontext
     def close_db(_exc):

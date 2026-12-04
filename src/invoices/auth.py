@@ -10,6 +10,7 @@ import time
 from functools import wraps
 
 from flask import abort, current_app, redirect, request, session, url_for
+from itsdangerous import BadSignature
 from werkzeug.security import check_password_hash
 
 MAX_FAILURES = 5
@@ -83,9 +84,49 @@ def check_credentials(username: str, password: str) -> bool:
     return user_ok and password_ok
 
 
-def login_user(username: str) -> None:
+def account_role(username: str) -> str | None:
+    """The role of a known account, None for any other name. There is one account, the owner. A
+    read-only auditor login (GOBD.md item 11, Z1) adds its own name here with the role 'auditor';
+    the login log records account and role as they come from here."""
+    expected = current_app.config["AUTH_USERNAME"]
+    return "owner" if hmac.compare_digest(username.encode(), expected.encode()) else None
+
+
+def log_event(event: str, account: str = "", role: str = "", detail: str = "") -> None:
+    """Record an authentication event in the login log (loginlog.py); never raises on a write
+    error. `account` must be a known account name, never free input."""
+    log = current_app.extensions.get("login_log")
+    if log is not None:
+        log.record(event, ip=client_key(), user_agent=request.headers.get("User-Agent", ""),
+                   account=account, role=role, detail=detail)
+
+
+def session_problem() -> tuple[str, str] | None:
+    """Why a request without a logged-in session still sent a session cookie: ('session_expired',
+    account) for a correctly signed cookie of a login that is past its lifetime, ('session_rejected',
+    '') for a cookie with a wrong signature (forged, or signed with an old secret key). None
+    otherwise, e.g. the cookie of a visitor of the login page. Browsers usually drop an expired
+    cookie themselves, so an expiry is only seen when the browser still sends it."""
+    raw = request.cookies.get(current_app.config["SESSION_COOKIE_NAME"])
+    serializer = current_app.session_interface.get_signing_serializer(current_app)
+    if not raw or serializer is None:
+        return None
+    try:
+        data = serializer.loads(raw)  # without max_age: only the signature is checked
+    except BadSignature:
+        return ("session_rejected", "")
+    except Exception:  # noqa: BLE001 - an odd cookie must not break the redirect to the login
+        return None
+    user = data.get("user") if isinstance(data, dict) else None
+    if not user:
+        return None
+    return ("session_expired", user if isinstance(user, str) and account_role(user) else "")
+
+
+def login_user(username: str, role: str = "owner") -> None:
     session.clear()
     session["user"] = username
+    session["role"] = role
     session["csrf"] = secrets.token_urlsafe(32)
     session.permanent = True
 
@@ -109,6 +150,11 @@ def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
         if not session.get("user"):
+            problem = session_problem()
+            if problem:
+                event, account = problem
+                log_event(event, account=account, role=(account_role(account) or "") if account else "")
+                session.clear()  # drops the cookie, so the same cookie is logged once
             return redirect(url_for("web.login", next=request.full_path if request.query_string else request.path))
         return view(*args, **kwargs)
 

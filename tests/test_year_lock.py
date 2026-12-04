@@ -416,7 +416,7 @@ def test_verify_passes_on_a_database_from_before_the_migration(env, monkeypatch)
     s = load_settings()
     conn = db.connect(s.db_path)
     number = next(i for i, (d, _) in enumerate(db.MIGRATIONS, start=1) if d == MIGRATION)
-    assert number == len(db.MIGRATIONS)
+    assert number <= len(db.MIGRATIONS)
     with monkeypatch.context() as m:
         m.setattr(db, "MIGRATIONS", db.MIGRATIONS[:number - 1])
         db.init_db(conn)
@@ -432,7 +432,7 @@ def test_verify_passes_on_a_database_from_before_the_migration(env, monkeypatch)
         heads = chain.chain_heads(conn)
 
     assert cli.main(["verify"]) == 0  # runs init_db, so this migrates
-    assert db.schema_version(conn) == number
+    assert db.schema_version(conn) == len(db.MIGRATIONS)
     assert f"{number}: {MIGRATION}" in [r[0] for r in conn.execute(
         "SELECT detail FROM system_events WHERE action = 'schema_migration'")]
     assert {k: db.record_state_hash(conn, *k) for k in states} == states

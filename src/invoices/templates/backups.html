@@ -90,4 +90,7 @@
 {% else %}
 <p class="card empty">Noch keine Kontrollen protokolliert.</p>
 {% endif %}
+
+<h2>Anmeldeprotokoll</h2>
+<p class="lede">Anmeldungen, Fehlversuche und Abmeldungen stehen im <a href="{{ url_for('web.login_log') }}">Anmeldeprotokoll</a>.</p>
 {% endblock %}

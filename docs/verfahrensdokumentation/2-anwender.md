@@ -299,7 +299,11 @@ Differenzbesteuerung der volle Verkaufserlös, nicht die Marge.
 
 Zeigt das Ergebnis der Integritätsprüfung (Prüfsummen, Hash-Kette, Trigger), die vorhandenen
 Sicherungen, das Kontrollprotokoll und erzeugt den Datenexport für die Betriebsprüfung
-(Teil 4.6).
+(Teil 4.6). Von dort führt ein Link zum Anmeldeprotokoll: Anmeldungen, Fehlversuche (Sammeleinträge
+mit Anzahl), Abmeldungen und abgewiesene Sitzungen mit Zeit, Konto, gekürztem Netz und Browser,
+filterbar nach Ereignis und Datum (Teil 3.2, `login_events`). Sind seit der vorherigen Anmeldung 10
+oder mehr Versuche fehlgeschlagen, weist das Programm direkt nach der Anmeldung und auf der Seite
+darauf hin.
 
 ## 2.12 Angebote
 
