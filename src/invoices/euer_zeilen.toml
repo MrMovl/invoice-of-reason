@@ -6,7 +6,7 @@
 # official BMF form named under [forms.<year>]; a line that could not be checked is left out, never
 # guessed. Raise `version` with every change: the page and the export name it.
 
-version = "2026-12-1"
+version = "2026-12-2"
 
 # What the program decides without a category.
 [rules]
@@ -93,10 +93,8 @@ label = "Übrige unbeschränkt abziehbare Betriebsausgaben"
 "versicherung" = "beitraege"
 "versicherungen" = "beitraege"
 "beiträge" = "beitraege"
-"gebühren" = "beitraege"
 "hosting" = "edv"
 "edv" = "edv"
-"büro" = "arbeitsmittel"
 "bürobedarf" = "arbeitsmittel"
 "büromaterial" = "arbeitsmittel"
 "porto" = "arbeitsmittel"
@@ -137,8 +135,9 @@ uebrige = { line = 60, text = "Übrige unbeschränkt abziehbare Betriebsausgaben
 
 # ── Form 2026 ────────────────────────────────────────────────────────────
 # Source: BMF-Schreiben vom 01.09.2026 (IV C 6 - S 2142/00024/010/001), Vordrucke 2026AnlEÜR801
-# to 804 "August 2026" and Anleitung zur Anlage EÜR, August 2026. A new line 27 shifts every
-# expense line from "Waren" on by one against 2025:
+# to 804 "August 2026" and Anleitung zur Anlage EÜR, August 2026. Against 2025, a new line 27
+# moves "Waren" by two (27 to 29, behind the Übertrag in line 28) and every expense line from
+# "Bezogene Fremdleistungen" on by one; lines 12, 13 and 23 stay:
 # https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Einkommensteuer/2026-09-01-anlage-EUER-2026.pdf?__blob=publicationFile&v=4
 [forms.2026]
 source = "BMF-Schreiben vom 01.09.2026, Vordruck Anlage EÜR 2026 (2026AnlEÜR801-804, August 2026)"

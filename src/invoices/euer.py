@@ -31,11 +31,19 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
-from . import expenses
+from . import expenses, turnover
 from .archive import CANCELLATION
 
 DATA_PATH = Path(__file__).with_name("euer_zeilen.toml")
 INCOME, EXPENSE = "income", "expense"
+# Line 12 is only for a Kleinunternehmer. Once § 19 UStG no longer applies (previous year above
+# 25,000 €, or the limit of the current year crossed), receipts belong in lines 15 to 17 and partly
+# carry VAT, which the tool does not compute: the line stays without a number.
+LOST_TEXT = ("Kleinunternehmerregelung entfallen: Betriebseinnahmen gehören in die Zeilen 15–17 statt 12, "
+             "mit dem Steuerberater klären")
+# § 11 Abs. 2 Satz 2 EStG, named in the Anleitung to the Umsatzsteuer line: a regularly recurring
+# payment made within ten days after the turn of the year may belong to the previous year.
+TEN_DAY_LAST = "01-10"
 
 
 @dataclass(frozen=True)
@@ -86,6 +94,8 @@ class YearLines:
     notes: dict
     cash: dict                 # expenses.cash_summary of the year
     problems: list[str]        # reconciliation differences; empty when the lines add up
+    small_business_lost: str = ""  # why § 19 UStG does not apply in the year; empty if it does
+    hints: list[str] = field(default_factory=list)  # non-blocking, e.g. the 10-day rule
 
     def side(self, side: str) -> list[Line]:
         return [line for line in self.lines if line.line.side == side]
@@ -225,7 +235,31 @@ def reconcile(result: YearLines) -> list[str]:
     return problems
 
 
-def year_lines(conn: sqlite3.Connection, year: str) -> YearLines:
+def _small_business_lost(conn: sqlite3.Connection, year: str, founding_year: int | None) -> str:
+    st = turnover.status(conn, founding_year, int(year))
+    if st.lost_by_previous_year:
+        return f"Umsatz des Vorjahres {turnover.eur(st.previous_year)} über {turnover.eur(turnover.PREVIOUS_YEAR_LIMIT_CENTS)}"
+    if st.lost:
+        return f"Umsatz {turnover.eur(st.received)} über der Grenze von {turnover.eur(st.limit)}"
+    return ""
+
+
+def _ten_day_hints(lines: list[Line]) -> list[str]:
+    hints = []
+    for line in lines:
+        if line.line.key != "umsatzsteuer":
+            continue
+        for doc in line.documents:
+            if doc.day[5:10] <= TEN_DAY_LAST:
+                hints.append(f"{doc.label} wurde am {doc.day[8:10]}.{doc.day[5:7]}.{doc.day[:4]} gezahlt. Ist es eine "
+                             "Umsatzsteuer-Vorauszahlung für das Vorjahr, die um den Jahreswechsel fällig war, gehört "
+                             "sie nach § 11 Abs. 2 Satz 2 EStG (10-Tages-Zeitraum) ins Vorjahr; mit dem Steuerberater "
+                             "klären.")
+    return hints
+
+
+def year_lines(conn: sqlite3.Connection, year: str, founding_year: int | None = None) -> YearLines:
+    """`founding_year` as in the settings: it decides which § 19 limit applies."""
     year = f"{int(year):04d}"
     form = form_for(year)
     by_key: dict[str, Line] = {}
@@ -243,10 +277,11 @@ def year_lines(conn: sqlite3.Connection, year: str) -> YearLines:
     cash = expenses.cash_summary(conn, year)
     result = YearLines(year, form, mapping_version(), lines, sorted(unmapped, key=str.casefold),
                        _notes(conn, year, cash), cash, [])
+    result.small_business_lost = _small_business_lost(conn, year, founding_year)
+    if result.small_business_lost:
+        for line in result.side(INCOME):
+            line.line = FormLine(line.line.key, INCOME, line.line.label, None, LOST_TEXT)
+    result.hints = _ten_day_hints(result.lines)
     result.problems = reconcile(result)
     return result
 
-
-def documents_of(conn: sqlite3.Connection, year: str, key: str) -> list[Document]:
-    """The documents behind one line, for the drill-down."""
-    return [doc for k, doc in _documents(conn, f"{int(year):04d}") if k == key]

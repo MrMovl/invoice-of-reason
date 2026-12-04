@@ -12,6 +12,14 @@
 <p class="flash flash-error" role="alert">Für {{ r.year }} ist im Programm keine Zuordnung zum Vordruck Anlage EÜR {{ r.year }} hinterlegt. Die Zeilennummern ändern sich zwischen den Jahren; deshalb werden keine Nummern eines anderen Jahres verwendet. Unten stehen die Beträge nur nach Bereichen, ohne Zeilennummer.</p>
 {% endif %}
 
+{% if r.small_business_lost %}
+<p class="flash flash-error" role="alert"><strong>Kleinunternehmerregelung entfallen</strong> ({{ r.small_business_lost }}): Die Betriebseinnahmen gehören in die Zeilen 15–17 statt in Zeile 12, teils mit Umsatzsteuer, die das Programm nicht berechnet. Zeile 12 wird deshalb nicht gefüllt; die Einnahmen stehen unten ohne Zeilennummer. Mit dem Steuerberater klären.</p>
+{% endif %}
+
+{% for hint in r.hints %}
+<p class="flash flash-warn" role="status">{{ hint }}</p>
+{% endfor %}
+
 {% if r.problems %}
 <p class="flash flash-error" role="alert">Die Zeilen stimmen nicht mit der Übersicht überein: {{ r.problems|join('; ') }}. Nicht übertragen; bitte melden.</p>
 {% else %}
@@ -53,7 +61,7 @@
 <section class="cash" aria-labelledby="euer-notes">
   <h2 id="euer-notes">Nicht in den Zeilen oben</h2>
   <ul>
-    <li><strong>Erstattungen:</strong> bezahlte Stornorechnungen mindern die Einnahmen ihres Zahlungsjahres in Zeile {{ r.form.lines.kleinunternehmer.line if r.form else '(Kleinunternehmer)' }}; sie stehen dort mit negativem Betrag unter den Belegen.</li>
+    <li><strong>Erstattungen:</strong> bezahlte Stornorechnungen mindern die Einnahmen ihres Zahlungsjahres {{ ('in Zeile ' ~ r.form.lines.kleinunternehmer.line) if r.form and not r.small_business_lost else 'in der Einnahmenzeile' }}; sie stehen dort mit negativem Betrag unter den Belegen.</li>
     {% if r.form %}<li><strong>Zeile {{ r.form.davon_line }}</strong> („davon nicht steuerbare Umsätze …“) füllt das Programm nicht aus: Ob darunter nicht steuerbare Umsätze sind, etwa Leistungen an Unternehmer im Ausland, entscheidet der Unternehmer.</li>{% endif %}
     <li><strong>Anlagegüter:</strong> {{ r.notes.assets_count }} Beleg(e), betrieblicher Anteil der Anschaffungskosten {{ r.notes.assets_cents|eur }}. Keine Betriebsausgabe des Jahres; die AfA wird außerhalb des Programms berechnet und über die Anlage AVEÜR in {% if r.form %}den Zeilen {{ r.form.afa_lines }}{% else %}die AfA-Zeilen{% endif %} eingetragen. <a href="{{ url_for('web.expense_list', year=r.year, asset=1) }}">Anlagegüter {{ r.year }}</a></li>
     <li><strong>Privatanteil gemischter Belege:</strong> {{ r.notes.private_cents|eur }} aus {{ r.notes.mixed_count }} Beleg(en) mit betrieblichem Anteil unter 100 %. In den Zeilen steht nur der betriebliche Anteil.</li>

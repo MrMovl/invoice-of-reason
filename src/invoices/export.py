@@ -52,7 +52,7 @@ EUER_COLUMNS = {
     "euer_zeilen": [("id", "int"), ("year", "alnum"), ("form_year", "alnum"), ("line", "int"), ("line_key", "alnum"),
                     ("line_text", "alnum"), ("side", "alnum"), ("amount_cents", "int"), ("amount_eur", "money"),
                     ("documents", "int"), ("unassigned_documents", "int"), ("mapping_version", "alnum"),
-                    ("form_source", "alnum")],
+                    ("form_source", "alnum"), ("note", "alnum")],
     "euer_belege": [("id", "int"), ("year", "alnum"), ("line", "int"), ("line_key", "alnum"), ("source", "alnum"),
                     ("document_id", "int"), ("label", "alnum"), ("category", "alnum"), ("payment_date", "date"),
                     ("document_amount_cents", "int"), ("amount_cents", "int"), ("amount_eur", "money"),
@@ -138,7 +138,8 @@ TABLE_DESCRIPTIONS = {
         "year": "Steuerjahr (Kalenderjahr, JJJJ)",
         "form_year": "Jahr des Vordrucks Anlage EÜR, nach dem die Zeilen benannt sind; leer = für dieses Jahr ist kein "
                      "Vordruck im Programm hinterlegt, dann gibt es keine Zeilennummer",
-        "line": "Zeile auf dem Vordruck Anlage EÜR des Jahres; leer ohne hinterlegten Vordruck",
+        "line": "Zeile auf dem Vordruck Anlage EÜR des Jahres; leer ohne hinterlegten Vordruck oder bei entfallener "
+                "Kleinunternehmerregelung (siehe note)",
         "line_key": "Kennung der Zeile im Programm, über die Jahre gleich (euer_zeilen.toml)",
         "line_text": "Text der Zeile wie auf dem Vordruck (ohne Vordruck: Bezeichnung im Programm)",
         "side": "income = Betriebseinnahmen, expense = Betriebsausgaben",
@@ -150,6 +151,8 @@ TABLE_DESCRIPTIONS = {
                                 "den übrigen unbeschränkt abziehbaren Betriebsausgaben stehen",
         "mapping_version": "Version der Zuordnung von Kategorien zu Zeilen (euer_zeilen.toml)",
         "form_source": "Amtliche Quelle der Zeilennummern und -texte",
+        "note": "Hinweis zur Zeile; bei entfallener Kleinunternehmerregelung (§ 19 UStG) bleibt line der Einnahmen "
+                "leer, weil sie in die Zeilen 15-17 statt 12 gehören",
     },
     "euer_belege": {
         "id": "Laufende Nummer der Zuordnung in dieser Auswertung (nicht gespeichert, bei jedem Export neu vergeben)",
@@ -235,7 +238,10 @@ def _create_export(settings: Settings, year: str | None) -> Path:
         # Hand over nothing whose log history is broken: the export must match the records.
         chain_problems = chain.verify_chains(conn)
         tables = [(name, _columns(conn, name), _rows(conn, name, year)) for name in _table_names(conn)]
-        tables += euer_tables(conn, year)
+        # A difference in the derived analysis must not stop the Datenüberlassung: the base tables
+        # go out, the two analysis tables stay out and README.txt names the problem.
+        derived, euer_problems = euer_tables(conn, year, settings.founding_year)
+        tables += derived
         conn.rollback()
     finally:
         conn.close()
@@ -260,6 +266,7 @@ def _create_export(settings: Settings, year: str | None) -> Path:
             zf.write(DTD_PATH, DTD)
             zf.writestr("README.txt", README.replace("\n", "\r\n").format(
                 zeitraum=f"Jahr {year}" if year else "alle Jahre",
+                euer_status=_euer_status(euer_problems),
                 erstellt=db.now_iso(), version=system.app_version()))
             for name, cols, table_rows in tables:
                 zf.writestr(f"{name}.csv", to_csv(cols, table_rows))
@@ -326,19 +333,32 @@ def _euer_years(conn: sqlite3.Connection) -> list[str]:
     return [r[0] for r in rows if r[0] and YEAR_RE.match(r[0])]
 
 
-def euer_tables(conn: sqlite3.Connection, year: str | None) -> list[tuple[str, list, list[dict]]]:
-    """The Anlage-EÜR analysis of the exported year, or of every year, as two derived tables."""
-    lines, documents = [], []
+def _euer_status(problems: list[str]) -> str:
+    if not problems:
+        return "Die Summen je Jahr stimmen mit den Einnahmen und Ausgaben der Übersicht im Programm überein."
+    return ("ACHTUNG: euer_zeilen.csv und euer_belege.csv fehlen in diesem Export, weil die Zeilen nicht mit der "
+            "Übersicht übereinstimmten: " + "; ".join(problems) + ". Alle übrigen Tabellen und Dokumente sind "
+            "vollständig enthalten.")
+
+
+def euer_tables(conn: sqlite3.Connection, year: str | None,
+                founding_year: int | None = None) -> tuple[list[tuple[str, list, list[dict]]], list[str]]:
+    """The Anlage-EÜR analysis of the exported year, or of every year, as two derived tables, and
+    the reconciliation problems. With a problem the tables are left out entirely."""
+    lines, documents, problems = [], [], []
     for y in [year] if year else _euer_years(conn):
-        result = euer.year_lines(conn, y)
+        result = euer.year_lines(conn, y, founding_year)
         if result.problems:
-            raise ExportError(f"Anlage EÜR {y} stimmt nicht mit der Übersicht überein: " + "; ".join(result.problems))
+            problems.append(f"Anlage EÜR {y}: " + ", ".join(result.problems))
+            continue
         for line in result.lines:
             fl = line.line
             lines.append({"year": y, "form_year": y if result.form else "", "line": fl.number, "line_key": fl.key,
                           "line_text": fl.text, "side": fl.side, "amount_cents": line.cents,
                           "documents": line.count, "unassigned_documents": line.fallback_count,
                           "mapping_version": result.mapping_version,
+                          "note": (euer.LOST_TEXT + f" ({result.small_business_lost})")
+                          if result.small_business_lost and fl.side == euer.INCOME else "",
                           "form_source": f"{result.form['source']}, {result.form['url']}" if result.form else ""})
             documents += [{"year": y, "line": fl.number, "line_key": fl.key, "source": d.source, "document_id": d.id,
                            "label": d.label, "category": d.category, "payment_date": d.day,
@@ -347,8 +367,10 @@ def euer_tables(conn: sqlite3.Connection, year: str | None) -> list[tuple[str, l
     for rows in (lines, documents):
         for number, row in enumerate(rows, 1):
             row["id"] = number
+    if problems:
+        return [], problems
     return [(name, [(col, kind, col == "id") for col, kind in EUER_COLUMNS[name]], rows)
-            for name, rows in (("euer_zeilen", lines), ("euer_belege", documents))]
+            for name, rows in (("euer_zeilen", lines), ("euer_belege", documents))], []
 
 
 def _value(row: sqlite3.Row, name: str, kind: str) -> str:
@@ -469,7 +491,7 @@ quotes.csv            Angebote (keine Buchungsbelege)
 quote_events.csv      Änderungsprotokoll der Angebote
 euer_zeilen.csv       Auswertung: Einnahmen und Ausgaben je Jahr nach den Zeilen der Anlage EÜR
 euer_belege.csv       Auswertung: Zuordnung jedes zählenden Belegs zu seiner Zeile der Anlage EÜR
-archive/             Die archivierten Rechnungs-PDFs, Pfad wie in invoices.pdf_path, und unter
+archive/              Die archivierten Rechnungs-PDFs, Pfad wie in invoices.pdf_path, und unter
                       archive/angebote/ die Angebots-PDFs, Pfad wie in quotes.pdf_path
 expenses/             Die hochgeladenen Belege im Originalformat, Pfad wie in expenses.doc_path
 
@@ -597,7 +619,10 @@ Betriebsausgaben und ist mit unassigned = 1 gekennzeichnet. Zeilennummern stamme
 Vordruck des Jahres (form_source); ist für ein Jahr keiner hinterlegt, bleiben form_year und line
 leer. Anlagegüter (AfA), Umsätze außerhalb des Programms und die Bemessungsgrundlage nach § 13b
 UStG sind in keiner Zeile enthalten. Die Summen je Jahr stimmen mit den Einnahmen und Ausgaben der
-Übersicht im Programm überein; sonst wird kein Export erstellt.
+Übersicht im Programm überein; nur dann liegen beide Tabellen bei. Ist für ein Jahr die
+Kleinunternehmerregelung entfallen, bleibt line der Einnahmen leer und note nennt den Grund.
+
+Stand: {euer_status}
 
 Rechnungen, Angebote, Belege und Protokolleinträge können im Programm nicht gelöscht werden; die
 identitätsbildenden Felder sind unveränderlich.

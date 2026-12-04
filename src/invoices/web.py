@@ -752,7 +752,7 @@ def expense_list():
                            dup=dup, own_invoices=expenses.own_invoice_findings(conn),
                            year_lock=_year_lock(conn, year),
                            rc_summary=expenses.reverse_charge_summary(
-                               conn, int(year) if re.fullmatch(r"\d{4}", year) else date.today().year))
+                               conn, int(year) if re.fullmatch(r"[0-9]{4}", year) else date.today().year))
 
 
 def _categories(conn) -> list[str]:
@@ -941,7 +941,7 @@ def year_list():
 
 
 def _euer_year(year: str) -> str:
-    if not re.fullmatch(r"\d{4}", year):
+    if not re.fullmatch(r"[0-9]{4}", year):
         abort(404)
     return year
 
@@ -951,7 +951,7 @@ def _euer_year(year: str) -> str:
 def year_euer(year: str):
     """The year's figures by the lines of the Anlage EÜR (docs/GOBD.md item 13)."""
     conn = get_db()
-    result = euer.year_lines(conn, _euer_year(year))
+    result = euer.year_lines(conn, _euer_year(year), settings().founding_year)
     return render_template("euer.html", r=result, state=yearlock.latest(conn).get(result.year),
                            fallback=euer.form_line(euer.load()["rules"]["fallback"], result.form),
                            income=euer.INCOME, expense=euer.EXPENSE)
@@ -963,11 +963,12 @@ def year_euer_line(year: str, key: str):
     """The documents behind one line, with the amount each contributes."""
     if key not in euer.load()["keys"]:
         abort(404)
-    year = _euer_year(year)
-    line = euer.form_line(key, euer.form_for(year))
-    docs = euer.documents_of(get_db(), year, key)
-    return render_template("euer_line.html", year=year, line=line, docs=docs,
-                           total=sum(d.cents for d in docs), mapping_version=euer.mapping_version())
+    result = euer.year_lines(get_db(), _euer_year(year), settings().founding_year)
+    found = result.line(key)
+    line = found.line if found else euer.form_line(key, result.form)
+    docs = found.documents if found else []
+    return render_template("euer_line.html", year=result.year, line=line, docs=docs,
+                           total=sum(d.cents for d in docs), mapping_version=result.mapping_version)
 
 
 @bp.post("/jahre/abschliessen")
