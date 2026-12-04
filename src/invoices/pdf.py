@@ -631,7 +631,8 @@ def render_invoice(data: InvoiceData, sender: Sender, cancellation: Cancellation
     # The last line of the closing block sits at cur + 5mm; it must stay above the footer waves.
     # With the page breaks above this can only happen if a § 19 note grows beyond all measure.
     if cur + 5 * mm < FLOOR:
-        raise LayoutOverflowError("Der Abschluss der Rechnung passt nicht auf die Seite.")
+        raise LayoutOverflowError(
+            f"Der Abschluss {'des Angebots' if quote else 'der ' + doc_title} passt nicht auf die Seite.")
 
     _footer(c, sender)
     c.save()

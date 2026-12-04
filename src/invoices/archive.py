@@ -211,6 +211,11 @@ def validate_number(conn: sqlite3.Connection, number: str) -> str:
         )
     if conn.execute("SELECT 1 FROM invoices WHERE number = ?", (number,)).fetchone():
         raise ArchiveError(f"Rechnungsnummer {number} ist bereits vergeben.")
+    # Identifiers stay unambiguous both ways: no invoice takes a quote number (quotes.py checks
+    # the other direction). The table is missing on a database from before the quotes migration.
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'quotes'").fetchone() \
+            and conn.execute("SELECT 1 FROM quotes WHERE number = ?", (number,)).fetchone():
+        raise ArchiveError(f"{number} ist bereits eine Angebotsnummer.")
     return number
 
 
