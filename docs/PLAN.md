@@ -128,13 +128,14 @@ relock are further rows with a reason, also logged as `year_locked`/`year_unlock
 `system_events`. A reopened year is flagged on every page until it is locked again.
 
 The rule is "the figures of a locked year do not change": receipts and refunds count by payment
-date, expenses by booking date (`expenses.booking_date_sql`), § 13b purchases by their own date.
+date, expenses by booking date (`expenses.booking_date_sql`), § 13b purchases by the quarter of their own date.
 `yearlock.py` refuses with a German message, triggers from migration 12 refuse the same at the
 database level: new invoices or Stornorechnungen dated in the year, payment changes with an old or
 new payment date in it, booking-field changes of an expense counting in it (void and unvoid
 included), § 13b changes there, new paid expenses and external receipts dated in it. Notes stay
 editable. Open items count nowhere, so a late payment in an open year and a Stornorechnung dated
-today for an invoice of a locked year go through. An upload whose document date falls in a locked
+today for an invoice of a locked year go through. Locking is refused while unreviewed uploads
+count in the year, since they could not be reviewed afterwards. An upload whose document date falls in a locked
 year is archived as `open`. The cases are listed in 2-anwender 2.13.
 
 ## Cancellation documents

@@ -354,12 +354,13 @@ von den Rechnungsnummern.
 **Aufbewahrung:** wie alle Datensätze mindestens bis zum 31.12. des Angebotsjahres plus der
 eingestellten Jahre (Teil 3.6).
 
-## 2.13 Jahresabschluss (Jahr sperren)
+## 2.13 Jahressperre nach Abgabe der EÜR
 
 **Wann:** Sobald die Einnahmen-Überschuss-Rechnung eines Jahres beim Finanzamt abgegeben ist.
-Vorher die Zahlen des Jahres mit der EÜR abstimmen (Teil 5.2) und die noch ungeprüften Belege des
-Jahres prüfen; beim Abschließen weist das Programm auf ungeprüfte Belege hin, die mit ihren
-erkannten Werten in das Jahr zählen.
+Vorher die Zahlen des Jahres mit der EÜR abstimmen (Teil 5.2) und alle Belege des Jahres prüfen.
+Solange ungeprüfte Belege mit ihren erkannten Werten in das Jahr zählen, lehnt das Programm das
+Abschließen ab, nennt ihre Zahl und verweist auf die gefilterte Ausgabenliste: Nach dem Abschluss
+ließen sie sich nicht mehr prüfen, weil jede Angabe der Prüfung ein Buchungsfeld ist.
 
 **Wie:** Seite „Jahre“: Für jedes abgelaufene Jahr „Abschließen“ mit Pflichtgrund (z. B. „EÜR 2025
 abgegeben“) und optional dem Abgabedatum. Auf der Kommandozeile:
@@ -379,8 +380,10 @@ sichert die Datenbank mit Triggern, Teil 3.3 Nr. 8):
   Kategorie, Status, Zahlungsdatum, Zahlungsart, § 13b, Anlagegut, betrieblicher Anteil), wenn er
   vorher oder nachher bezahlt ist und im Jahr gebucht wird (Zahlungsdatum, sonst Rechnungsdatum);
   Verwerfen und Verwerfen aufheben eingeschlossen,
-- bei einem § 13b-Beleg Betrag, Rechnungsdatum oder Markierung ändern, wenn er nach Rechnungsdatum
-  in die § 13b-Summe des Jahres zählt (auch wenn er noch offen ist),
+- bei einem § 13b-Beleg Betrag, Markierung oder das Quartal seines Rechnungsdatums ändern, wenn er
+  nach Rechnungsdatum in die § 13b-Summen des Jahres zählt (auch wenn er noch offen ist); die
+  Summen werden je Quartal ausgewiesen, deshalb ist auch eine Verschiebung innerhalb des Jahres
+  gesperrt,
 - einen externen Umsatz (2.10) mit Datum im Jahr erfassen.
 
 **Was erlaubt bleibt**, weil sich die Zahlen des abgeschlossenen Jahres dadurch nicht ändern:
@@ -395,7 +398,9 @@ sichert die Datenbank mit Triggern, Teil 3.3 Nr. 8):
   nirgends),
 - das Hochladen eines Belegs mit Rechnungsdatum im Jahr: Er wird immer archiviert, aber als „offen“
   erfasst (Verlauf: „Belegdatum im abgeschlossenen Jahr …: als offen erfasst“) und zählt erst, wenn
-  die Zahlung eingetragen wird, siehe 2.7 „Beleg aus einem früheren Jahr“,
+  die Zahlung eingetragen wird, siehe 2.7 „Beleg aus einem früheren Jahr“. Prüfen (Lieferant,
+  Kategorie, Zahlungsart usw.) geht wie bei jedem Beleg, solange er offen bleibt oder mit einem
+  Zahlungsdatum in einem offenen Jahr gespeichert wird,
 - eine Gegenbuchung unter „Extern“ mit Datum in einem offenen Jahr,
 - Angebote; sie sind keine Buchungsbelege.
 

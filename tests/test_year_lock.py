@@ -109,14 +109,54 @@ def test_unlock_needs_a_reason_and_is_flagged_until_locked_again(store):
     assert chain.verify_chains(conn) == []
 
 
-def test_lock_hints_at_unreviewed_documents(store):
-    s, conn = store
+def unreviewed_2025(s, conn, monkeypatch):
+    """An upload of a 2025 document, never reviewed: it counts as paid with the recognised values."""
+    monkeypatch.setattr(extract, "suggest", lambda text: extract.Suggestion(
+        vendor="Hetzner Online GmbH", expense_date=date(2025, 3, 1), amount=Decimal("11.90")))
     exp = upload(s, conn)
-    with conn:  # an upload from last year that was never reviewed
-        conn.execute("UPDATE expenses SET expense_date = '2025-03-01' WHERE id = ?", (exp,))
-        db.add_expense_event(conn, exp, "updated", "Testdaten")
-    assert lock(conn) == ["1 Beleg(e) aus 2025 sind noch nicht geprüft; sie zählen mit den erkannten Werten."]
-    assert "1 Beleg(e) aus 2025" in db.last_system_event(conn, "year_locked")["detail"]
+    monkeypatch.undo()
+    return exp
+
+
+def test_lock_is_refused_while_unreviewed_documents_count_in_the_year(store, monkeypatch):
+    s, conn = store
+    exp = unreviewed_2025(s, conn, monkeypatch)
+    with pytest.raises(yearlock.UnreviewedError, match="1 Beleg\\(e\\) aus 2025 sind noch nicht geprüft"):
+        lock(conn)
+    assert yearlock.locked(conn) == set()
+    review(conn, exp, expense_date="2025-03-01", paid_date="2025-03-02")
+    lock(conn)
+    assert yearlock.locked(conn) == {"2025"}
+
+
+def test_web_lock_refusal_links_to_the_unreviewed_documents(logged_in, csrf, monkeypatch):
+    s = load_settings()
+    conn = db.connect(s.db_path)
+    last = date.today().year - 1
+    monkeypatch.setattr(extract, "suggest", lambda text: extract.Suggestion(expense_date=date(last, 3, 1)))
+    upload(s, conn)
+    monkeypatch.undo()
+    logged_in.post("/jahre/abschliessen", data={"year": str(last), "reason": "EÜR abgegeben", "csrf_token": csrf})
+    page = logged_in.get("/jahre").get_data(as_text=True)
+    assert "noch nicht geprüft" in page and f"/expenses?year={last}&amp;review=1" in page
+    assert yearlock.locked(conn) == set()
+    conn.close()
+
+
+def test_upload_after_the_lock_can_be_reviewed(store, monkeypatch):
+    s, conn = store
+    lock(conn)
+    exp = unreviewed_2025(s, conn, monkeypatch)
+    assert row(conn, "expenses", exp)["status"] == "open"
+    # Reviewed and left open: vendor, category, amount; nothing counts in 2025.
+    review(conn, exp, status="open", paid_date="", payment_method="", category="Hosting", expense_date="2025-03-01")
+    assert row(conn, "expenses", exp)["reviewed"] == 1 and row(conn, "expenses", exp)["category"] == "Hosting"
+    review(conn, exp, status="open", paid_date="", payment_method="", category="Software", vendor="Andere GmbH",
+           expense_date="2025-03-01")
+    # Paid in an open year, with payment method.
+    review(conn, exp, expense_date="2025-03-01", paid_date="2026-01-10", payment_method="cash")
+    assert expenses.cash_summary(conn, "2025")["expenses"] == 0
+    assert expenses.cash_summary(conn, "2026")["expenses"] == 1190
 
 
 def test_lock_table_is_append_only_and_alternates(store):
@@ -155,9 +195,11 @@ def test_payment_in_a_locked_year_cannot_change(store):
                {"status": "paid", "paid_date": date(2025, 12, 1), "payment_method": "cash"}):
         with pytest.raises(yearlock.YearLockedError, match="EÜR abgegeben am 20.05.2026. Die Zahlung zählt in 2025"):
             archive.set_status(conn, inv, **kw)
-    with pytest.raises(sqlite3.IntegrityError, match="the year is locked"):
-        conn.execute("UPDATE invoices SET paid_date = '2026-01-02' WHERE id = ?", (inv,))
-    conn.rollback()
+    for sql in ("UPDATE invoices SET paid_date = '2026-01-02' WHERE id = ?",
+                "UPDATE invoices SET payment_method = 'cash' WHERE id = ?"):
+        with pytest.raises(sqlite3.IntegrityError, match="the year is locked"):
+            conn.execute(sql, (inv,))
+        conn.rollback()
     assert row(conn, "invoices", inv)["paid_date"] == "2025-12-01"
     archive.set_notes(conn, inv, "Kunde hat Skonto gefragt")  # a note changes no figure
     assert chain.verify_chains(conn) == []
@@ -241,6 +283,7 @@ def test_booking_data_of_a_locked_year_cannot_change_but_the_note_can(store):
     exp = paid_2025(s, conn)
     lock(conn)
     for kw in ({"amount": "12,90"}, {"vendor": "Andere GmbH"}, {"paid_date": "2026-01-02"},
+               {"category": "Software"}, {"treatment": "asset"},
                {"business_percent": "50", "notes": "Hälfte privat"}, {"status": "open", "paid_date": ""}):
         with pytest.raises(yearlock.YearLockedError, match="Der Beleg zählt in 2025; seine Buchungsdaten bleiben"):
             review(conn, exp, **kw)
@@ -288,6 +331,34 @@ def test_reverse_charge_sums_of_a_locked_year_stay(store):
     # Paying it later changes no § 13b figure (they go by the document date) and books it in 2026.
     review(conn, exp, paid_date="2026-01-10", reverse_charge="13b")
     assert expenses.reverse_charge_summary(conn, 2025)["base"] == 1190
+
+
+def test_reverse_charge_quarter_of_a_locked_year_stays(store):
+    s, conn = store
+    exp = paid_2025(s, conn, expense_date="2025-02-10", paid_date="2026-01-10", reverse_charge="13b")
+    lock(conn)
+    with pytest.raises(yearlock.YearLockedError, match="Quartal"):
+        review(conn, exp, expense_date="2025-11-10", paid_date="2026-01-10", reverse_charge="13b")
+    with pytest.raises(sqlite3.IntegrityError, match="the year is locked"):
+        conn.execute("UPDATE expenses SET expense_date = '2025-11-10' WHERE id = ?", (exp,))
+    conn.rollback()
+    # Within the quarter the sums stay the same; the booking (paid 2026) is in an open year.
+    review(conn, exp, expense_date="2025-03-10", paid_date="2026-01-10", reverse_charge="13b")
+    assert expenses.reverse_charge_summary(conn, 2025)["quarters"][0]["base"] == 1190
+
+
+def test_trigger_refuses_an_open_reverse_charge_expense_inserted_into_a_locked_year(store):
+    s, conn = store
+    exp = paid_2025(s, conn)
+    lock(conn)
+    values = dict(row(conn, "expenses", exp))
+    values.update(doc_path="2025/y.png", doc_sha256="1" * 64, status="open", paid_date=None,
+                  payment_method="", reverse_charge="13b")
+    del values["id"]
+    with pytest.raises(sqlite3.IntegrityError, match="the year is locked"):
+        conn.execute(f"INSERT INTO expenses ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                     list(values.values()))
+    conn.rollback()
 
 
 def test_upload_dated_in_a_locked_year_is_archived_as_open(store, monkeypatch):
@@ -395,7 +466,7 @@ def test_edited_lock_entry_breaks_the_chain(store):
     with conn:
         conn.execute("DROP TRIGGER locked_years_append_only_update")
         conn.execute("UPDATE locked_years SET reason = 'anders'")
-    assert ("Jahresabschluss #1", "Hash-Kette unterbrochen (Eintrag verändert)") in chain.verify_chains(conn)
+    assert ("Jahressperre (EÜR abgegeben) #1", "Hash-Kette unterbrochen (Eintrag verändert)") in chain.verify_chains(conn)
 
 
 def test_export_describes_the_lock_table(store, tmp_path):
@@ -405,7 +476,7 @@ def test_export_describes_the_lock_table(store, tmp_path):
     with zipfile.ZipFile(export.create_export(s, "2025")) as zf:
         index = zf.read("index.xml").decode()
         rows = zf.read("locked_years.csv").decode()
-    assert "Jahresabschluss: Sperren eines Jahres" in index
+    assert "Jahressperre (EÜR abgegeben): Sperren eines Jahres" in index
     assert "Tag der Abgabe der EÜR" in index and "lock = Jahr abgeschlossen" in index
     assert "EÜR 2025 abgegeben" in rows and "2026-05-20" in rows
 

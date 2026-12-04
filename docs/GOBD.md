@@ -27,7 +27,7 @@ Numbers are stable; they are referenced from PRs, code comments and the question
 | 9 | Cancellation document | done: Stornorechnung, see [CANCELLATION.md](CANCELLATION.md) |
 | 10 | Hash chain, trigger check | done: all logs chained, record states sealed, triggers restored and logged |
 | 11 | Read-only auditor login (Z1) | **open, optional:** the Z3 export usually suffices at this size |
-| 12 | Lock a year after the EÜR is filed | done: `locked_years` (append-only, hash chain), lock and unlock with a reason on the "Jahre" page and the CLI, both in the system log; a locked year refuses changes to its figures in Python and in triggers, corrections in an open year stay possible; a reopened year is flagged on every page; state in the overviews, the report and the Z3 export |
+| 12 | Lock a year after the EÜR is filed | done: `locked_years` (append-only, hash chain), lock (refused while unreviewed uploads count in the year) and unlock with a reason on the "Jahre" page and the CLI, both in the system log; a locked year refuses changes to its figures in Python and in triggers, corrections in an open year stay possible; a reopened year is flagged on every page; state in the overviews, the report and the Z3 export |
 | 13 | Map categories to Anlage-EÜR lines (Rz. 97) | **open, optional** |
 | 14 | Persistent login log | **open, optional** |
 | 15 | Issue e-invoices (ZUGFeRD/Factur-X) | **open, optional:** Kleinunternehmer are exempt (§ 34a UStDV); needed once the business leaves § 19, together with VAT support. Needs a spike: PDF/A-3 from reportlab plus `factur-x` on armv7 |
@@ -196,7 +196,7 @@ questions are kept privately outside this repository.
     change goes through counter-entries in the current year? A berichtigte EÜR (§ 153 AO) needs the
     old year's figures changed, which speaks for allowing it. (#12)
 15. **What a lock should cover.** The lock refuses changes to the figures of the year: receipts and
-    refunds by payment date, expenses by booking date, § 13b sums by document date, new documents
+    refunds by payment date, expenses by booking date, § 13b sums by the quarter of the document date, new documents
     dated in it. It allows notes, the late payment of an open item of the locked year in an open
     year, a Stornorechnung dated today for an invoice of the locked year, and archiving an upload
     dated in it (recorded as open). Should the lock also cover the § 19 turnover of the previous

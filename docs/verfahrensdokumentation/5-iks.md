@@ -34,7 +34,7 @@ entsprechend der Unternehmensgröße (Rz. 15).
 | Programmidentität | nur freigegebene, versionierte Programmstände | jede Auslieferung | `deploy.sh` (nur eingecheckte Stände, Tests), `system_events` (`version`) |
 | Vollständigkeit der Umsatzgrenze | Auch Umsätze außerhalb des Programms werden berücksichtigt | bei jeder Erfassung, laufend in der Übersicht | Nur anfügbare Einträge mit Herkunft und Datum, Teil der Hash-Kette; Korrekturen als Gegenbuchung mit Begründung |
 | Umsatzgrenzen § 19 UStG | Keine § 19-Rechnungen nach Verlust der Kleinunternehmerregelung | laufend (Rechnungsliste, Formular), bei jeder neuen Rechnung | Anzeige und Warnungen; Sperre mit protokolliertem Grund im Verlauf (`created`, „Umsatzgrenze § 19 UStG“) |
-| Jahresabschluss | Die Zahlen eines Jahres, dessen EÜR abgegeben ist, ändern sich nicht versehentlich; jede Ausnahme ist sichtbar | bei jeder Erfassung und Änderung von Rechnungen, Zahlungen, Belegen und externen Umsätzen; Anzeige auf jeder Seite, solange ein Jahr wieder geöffnet ist | Sperre mit Meldung im Programm und als Trigger in der Datenbank (Teil 3.3 Nr. 8); Abschließen und Wiederöffnen nur mit Grund in `locked_years` (Hash-Kette) und im Systemprotokoll (`year_locked`, `year_unlocked`); Hinweis beim Abschließen auf ungeprüfte Belege des Jahres; Stand je Jahr auf der Seite „Jahre“, in der Übersicht und im Export |
+| Jahressperre (EÜR abgegeben) | Die Zahlen eines Jahres, dessen EÜR abgegeben ist, ändern sich nicht versehentlich; jede Ausnahme ist sichtbar | bei jeder Erfassung und Änderung von Rechnungen, Zahlungen, Belegen und externen Umsätzen; Anzeige auf jeder Seite, solange ein Jahr wieder geöffnet ist | Sperre mit Meldung im Programm und als Trigger in der Datenbank (Teil 3.3 Nr. 8); Abschließen und Wiederöffnen nur mit Grund in `locked_years` (Hash-Kette) und im Systemprotokoll (`year_locked`, `year_unlocked`); Abschließen abgelehnt, solange ungeprüfte Belege in das Jahr zählen; Stand je Jahr auf der Seite „Jahre“, in der Übersicht und im Export |
 | Konfigurationshistorie | Nachvollziehbarkeit von Einstellungen | Start, vor jeder Rechnung | `system_events` (`config_changed`) |
 
 Das Kontrollprotokoll (`control_runs`) ist nur anfügbar, Teil der Hash-Kette und auf der
@@ -51,7 +51,7 @@ Backups-Seite einsehbar.
 | Kontrollprotokoll auf fehlgeschlagene Sicherungen prüfen | monatlich | Einträge `backup` |
 | Wiederherstellungstest einer auswärtigen Sicherung | jährlich | Eintrag `restore_test` |
 | Verfahrensdokumentation mit dem eingesetzten Programm abgleichen (Rz. 101) | bei jeder Programmänderung und jährlich | git-Historie dieser Dokumentation |
-| Jahresabschluss: Einnahmen und Ausgaben des Jahres exportieren und mit der EÜR abstimmen | jährlich | Export im Kontrollprotokoll |
+| Nach dem Jahresende: Einnahmen und Ausgaben des Jahres exportieren und mit der EÜR abstimmen | jährlich | Export im Kontrollprotokoll |
 | Jahr nach Abgabe der EÜR abschließen (Teil 2.13); ein wieder geöffnetes Jahr nach der Korrektur wieder abschließen und die Änderung mit der Steuerberatung klären | jährlich nach der Abgabe; bei jedem Wiederöffnen | `locked_years`, Systemprotokoll `year_locked`/`year_unlocked` |
 | Einnahmen der Tätigkeiten außerhalb des Programms erfassen und mit deren Aufzeichnungen abgleichen | vierteljährlich und zum Jahresende | Einträge unter „Extern“, Aufzeichnungen nach Teil 6 |
 | Als Anlagegut markierte Belege mit dem Anlagenverzeichnis abgleichen | jährlich vor der EÜR | Filter „Nur Anlagegüter“, Anlagenverzeichnis (Teil 6) |

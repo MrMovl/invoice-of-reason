@@ -155,7 +155,7 @@ Statuswechsel („Status: alt → neu“, ggf. „Grund: …“; wer einen berei
 
 Nur für die Umsatzgrenzen des § 19 UStG (2.10); nicht Teil der Einnahmen-Überschuss-Rechnung.
 
-### locked_years – Jahresabschluss (nur anfügbar)
+### locked_years – Jahressperre nach Abgabe der EÜR (nur anfügbar)
 
 | Feld | Bedeutung |
 |---|---|
@@ -180,7 +180,7 @@ Systemprotokoll. Bedienung und Wirkung: Teil 2.13.
 | `schema_migration` | `<Nummer>: <Beschreibung>` der ausgeführten Schemaänderung |
 | `config_changed` | vollständige neue Konfiguration als JSON: Aufbewahrungsjahre, Anzahl Sicherungen, Gründungsjahr (`founding_year`), Absenderdaten |
 | `trigger_missing` | beim Start fehlende Schutz-Trigger (werden wiederhergestellt; der Eintrag bleibt als Hinweis auf einen Eingriff) |
-| `year_locked` | `<Jahr> abgeschlossen` bzw. `erneut abgeschlossen`, Grund, ggf. Abgabedatum der EÜR und Hinweis auf ungeprüfte Belege des Jahres |
+| `year_locked` | `<Jahr> abgeschlossen` bzw. `erneut abgeschlossen`, Grund, ggf. Abgabedatum der EÜR |
 | `year_unlocked` | `<Jahr> wieder geöffnet`, Grund |
 
 ### control_runs – Kontrollprotokoll
@@ -211,7 +211,7 @@ Fehler), `app_version`, `hash`. Siehe Teil 5.
    wirken nur auf künftige Rechnungen; die Daten zum Erstellungszeitpunkt stehen in `payload_json`
    (Stammdatenhistorie, Rz. 59 Beispiel 4).
 7. **Hash-Kette und Trigger-Prüfung** (3.4) erkennen Eingriffe unter Umgehung der Trigger.
-8. **Jahresabschluss:** In einem abgeschlossenen Jahr (Tabelle `locked_years`) brechen Trigger
+8. **Jahressperre (EÜR abgegeben):** In einem abgeschlossenen Jahr (Tabelle `locked_years`) brechen Trigger
    jede Änderung ab, die seine Zahlen ändern würde. Die Regeln prüft `yearlock.py` vorher mit einer
    lesbaren Meldung; die Trigger sind die zweite Linie gegen Zugriffe an der Anwendung vorbei.
    Ein Jahr gilt als gesperrt, wenn der neueste Eintrag in `locked_years` für dieses Jahr `lock`
@@ -223,7 +223,7 @@ Fehler), `app_version`, `hash`. Siehe Teil 5.
    | `invoices_locked_year_update` | Änderung von `status`, `paid_date` oder `payment_method`, wenn sich Zahlungsdatum, Zahlungsart oder die Frage ändert, ob die Zahlung zählt (Einnahme: Rechnung bezahlt oder storniert mit Zahlungsdatum; Erstattung: Stornorechnung bezahlt), und das alte oder neue Zahlungsdatum im gesperrten Jahr liegt |
    | `expenses_locked_year_insert` | neuer bezahlter Beleg mit Buchungsdatum (3.5) im gesperrten Jahr, neuer § 13b-Beleg mit § 13b-Datum (Rechnungsdatum, sonst Zahlung, sonst Hochladen) darin |
    | `expenses_locked_year_booking` | Änderung eines Buchungsfelds (alle Felder außer `notes`, `reviewed` und den Dokumentfeldern), wenn der Beleg vorher oder nachher bezahlt ist und im gesperrten Jahr gebucht wird; Verwerfen und Zurückholen eingeschlossen |
-   | `expenses_locked_year_reverse_charge` | Änderung von § 13b-Jahr, Betrag oder Zählen (§ 13b markiert und nicht verworfen) eines § 13b-Belegs, dessen altes oder neues § 13b-Datum im gesperrten Jahr liegt |
+   | `expenses_locked_year_reverse_charge` | Änderung von § 13b-Quartal (Jahr und Quartal des § 13b-Datums), Betrag oder Zählen (§ 13b markiert und nicht verworfen) eines § 13b-Belegs, dessen altes oder neues § 13b-Datum im gesperrten Jahr liegt |
    | `external_receipts_locked_year` | neuer externer Umsatz mit Datum im gesperrten Jahr |
 
    Ein `UPDATE`, das einen Wert unverändert schreibt, wird nicht abgebrochen: Die Bedingungen
