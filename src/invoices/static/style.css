@@ -129,6 +129,7 @@ summary:hover { color: var(--deep); }
 /* Messages */
 .flash { padding: 12px 16px; border-radius: var(--radius); margin: 0 0 1.25rem; border-left: 3px solid currentColor; }
 .flash p, .flash ul { margin: 0; }
+.flash p + ul, .flash ul + p { margin-top: .4rem; }
 .flash-ok { background: var(--ok-bg); color: var(--ok); }
 .flash-warn { background: var(--warn-bg); color: var(--warn); }
 .flash-error { background: var(--err-bg); color: var(--err); }

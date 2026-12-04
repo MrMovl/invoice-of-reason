@@ -62,10 +62,10 @@ Alle Zeitstempel (`created_at`, `updated_at`, `at`) sind UTC im Format ISO 8601
 | `expense_date` | Rechnungs-/Belegdatum | ja, protokolliert |
 | `amount_cents` | Betrag brutto in Cent | ja, protokolliert |
 | `category` | Kategorie (sachliche Zuordnung) | ja, protokolliert |
-| `status` | `paid` bezahlt, `open` offen, `void` verworfen | ja, protokolliert |
-| `paid_date` | Zahlungsdatum; leer = Rechnungsdatum | ja, protokolliert |
+| `status` | `paid` bezahlt, `open` offen, `void` verworfen (nur über „Verwerfen“ mit Grund, Anwender 2.7) | ja, protokolliert |
+| `paid_date` | Zahlungsdatum; leer = Rechnungsdatum; bleibt beim Verwerfen erhalten | ja, protokolliert |
 | `payment_method` | `bank`, `cash`, `private` privat bezahlt (Einlage), leer = nicht erfasst | ja, protokolliert |
-| `notes` | Notiz, bei `void` Grund | ja, protokolliert |
+| `notes` | Notiz; Gründe für Verwerfen und Aufheben werden mit Datum angehängt | ja, protokolliert |
 | `reviewed` | 1 = Werte manuell geprüft | wird beim ersten Speichern 1 |
 | `doc_path` | Pfad unter `data/expenses/`: `<Upload-Jahr>/<JJJJMMTT>_<Dateiname>_<8 Zeichen Prüfsumme>.<Typ>` | nein |
 | `doc_sha256`, `doc_size` | Prüfsumme (eindeutig, verhindert Doppelerfassung) und Größe | nein |
@@ -98,7 +98,9 @@ mit Dokument nennt der Eintrag `status:cancelled` der Rechnung die Nummer der St
 der Stornorechnung heißt der Statuswechsel „Erstattung: … → …“.
 
 Aktionen `expense_events`: `uploaded` hochgeladen (`sha256=…`), `reviewed` erstmals geprüft und
-gespeichert, `updated` später geändert, `sealed` wie oben.
+gespeichert, `updated` später geändert, `voided` verworfen und `unvoided` Verwerfen aufgehoben
+(jeweils Statuswechsel und Grund, Anwender 2.7), `sealed` wie oben. Verwerfungen vor Einführung
+von `voided` stehen als `reviewed` bzw. `updated` mit „Status: … → Verworfen“.
 
 ### external_receipts – außerhalb erfasste Umsätze (nur anfügbar)
 

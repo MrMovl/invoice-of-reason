@@ -169,8 +169,8 @@ def test_voiding_an_expense_requires_reason(store):
     s, conn = store
     exp_id = expenses.store_upload(conn, s.expenses_dir, PNG, "a.png", s.retention_years)
     with pytest.raises(archive.ArchiveError, match="Grund"):
-        expenses.update_expense(conn, exp_id, expenses.parse_expense_form({"status": "void"}))
-    expenses.update_expense(conn, exp_id, expenses.parse_expense_form({"status": "void", "notes": "Fehl-Upload"}))
+        expenses.void_expense(conn, exp_id, " ")
+    expenses.void_expense(conn, exp_id, "Fehl-Upload")
     assert conn.execute("SELECT status FROM expenses").fetchone()[0] == "void"
     assert "Status: Bezahlt → Verworfen" in last_event(conn, "expense_events")["detail"]
 

@@ -381,8 +381,10 @@ invoices.status:  bei Ausgangsrechnungen (kind leer): open = offen, paid = bezah
                   bei Stornorechnungen (kind = cancellation) beschreibt der Status die Erstattung:
                   cancelled = keine Erstattung (die Rechnung war nicht bezahlt), open = Erstattung
                   offen, paid = erstattet (paid_date = Tag der Auszahlung)
-expenses.status:  paid = bezahlt, open = offen, void = verworfen (z. B. Fehl-Upload; Grund in notes
-                  bzw. im Änderungsprotokoll)
+expenses.status:  paid = bezahlt, open = offen, void = verworfen (Fehl-Upload, z. B. eigene
+                  Rechnung, privater Beleg, falsche Datei, Duplikat; Grund in notes und im
+                  Änderungsprotokoll). Ein verworfener Beleg zählt nicht zu den Ausgaben;
+                  paid_date und payment_method bleiben beim Verwerfen erhalten.
 invoices.source:  generated = im Programm erstellt, imported = vor Einführung des Programms
                   erstellte Rechnung, Original-PDF unverändert übernommen (Grund im Verlauf)
 expenses.reverse_charge:
@@ -411,6 +413,9 @@ events:          created = erstellt und archiviert, imported = importiert,
                  sealed = Zustand beim Einführen der Hash-Kette festgehalten
 expense_events:  uploaded = Beleg hochgeladen, reviewed = erkannte Werte erstmals geprüft,
                  updated = Buchungsdaten geändert (alter und neuer Wert),
+                 voided = verworfen (alter Status und Grund),
+                 unvoided = Verwerfen aufgehoben (neuer Status und Grund); ältere
+                 Verwerfungen stehen als reviewed bzw. updated mit „Status: … → Verworfen“,
                  sealed = Zustand beim Einführen der Hash-Kette festgehalten
 system_events:   version = Programmversion in Betrieb genommen,
                  schema_migration = Datenbankschema geändert,

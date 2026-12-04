@@ -137,9 +137,10 @@ def test_summary_per_quarter_with_orientation_value(store):
              ("2026-12-31", "1,00", "paid"), ("2025-12-31", "999,00", "paid"), ("2026-05-05", "500,00", "void")]
     for i, (day, amount, status) in enumerate(dates):
         exp_id = upload(s, conn, PNG + bytes([i]), f"{i}.png")
-        review(conn, exp_id, expense_date=day, amount=amount, status=status, reverse_charge="13b",
-               notes="Fehl-Upload" if status == "void" else "",
-               payment_method="bank" if status == "paid" else "")
+        review(conn, exp_id, expense_date=day, amount=amount, status="open" if status == "void" else status,
+               reverse_charge="13b", payment_method="bank" if status == "paid" else "")
+        if status == "void":
+            expenses.void_expense(conn, exp_id, "Fehl-Upload")
     plain = upload(s, conn, PNG + b"plain", "p.png")
     review(conn, plain, amount="700,00")
 

@@ -22,6 +22,10 @@
       <option value="">Alle Belege</option>
       <option value="1" {{ 'selected' if rc }}>Nur § 13b UStG</option>
     </select>
+    <select name="dup" aria-label="Mögliche Doppelerfassung">
+      <option value="">Alle Belege</option>
+      <option value="1" {{ 'selected' if dup }}>Nur mögliche Doppelerfassungen</option>
+    </select>
     <select name="asset" aria-label="Anlagegüter">
       <option value="">Alle Arten</option>
       <option value="1" {{ 'selected' if asset }}>Nur Anlagegüter</option>
@@ -40,11 +44,16 @@
   <p class="hint">Betrag, Datum, Rechnungsnummer und Lieferant werden aus E-Rechnungen (XRechnung, ZUGFeRD/Factur-X) und PDFs mit Text automatisch gelesen. Fotos und Scans bitte von Hand ergänzen. Belege werden unveränderbar archiviert.</p>
 </form>
 
+{% for message in own_invoices %}
+<p class="flash flash-error" role="alert">{{ message }}</p>
+{% endfor %}
+
 <dl class="stats">
   <div><dt>Belege</dt><dd>{{ totals.count }}</dd></div>
   <div><dt>Bezahlt</dt><dd>{{ totals.paid|eur }}</dd></div>
   <div><dt>Offen</dt><dd>{{ totals.open|eur }}</dd></div>
   <div><dt>Zu prüfen</dt><dd>{% if totals.to_review %}<a href="{{ url_for('web.expense_list', review=1) }}">{{ totals.to_review }}</a>{% if late %} <span class="badge badge-late">{{ late|length }} über {{ review_days }} Tage</span>{% endif %}{% else %}0{% endif %}</dd></div>
+  <div><dt>Verworfen</dt><dd>{% if totals.void and status != 'void' %}<a href="{{ url_for('web.expense_list', status='void', year=year or None) }}">{{ totals.void }}</a>{% else %}{{ totals.void }}{% endif %}</dd></div>
 </dl>
 
 <section class="cash" aria-labelledby="rc-head">

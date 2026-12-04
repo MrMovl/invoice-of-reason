@@ -44,17 +44,17 @@ Borg and restic, server-side snapshots, sub-accounts). Ten years of backups stay
 gigabyte, so the smallest box is far more than enough; it was picked for the location, the
 snapshots and the price, not the space.
 
-`scripts/offsite-backup.sh` runs on the Pi and pushes `~/invoices/backups` there with restic:
+`scripts/offsite-backup.sh` runs on the server and pushes `~/invoices/backups` there with restic:
 encrypted and deduplicated client-side, so Hetzner never sees the invoices. It copies the
 finished tarballs, not the live data directory – each tarball was written only after every
 checksum and hash chain verified, and each one is readable without this program.
 
 ### Setup
 
-1. Order the box, create a **sub-account** for the Pi with its own directory, and enable SSH
+1. Order the box, create a **sub-account** for the server with its own directory, and enable SSH
    plus an automatic snapshot plan (daily, keep 7). The snapshots are the protection that
-   restic cannot give: they survive a compromised Pi deleting or rewriting the remote data.
-2. On the Pi, give the box an SSH alias, because restic's sftp URL has no place for port 23:
+   restic cannot give: they survive a compromised server deleting or rewriting the remote data.
+2. On the server, give the box an SSH alias, because restic's sftp URL has no place for port 23:
 
    ```sh
    # ~/.ssh/config
@@ -83,13 +83,14 @@ checksum and hash chain verified, and each one is readable without this program.
 
    **The passphrase is part of the records.** Without it every off-site copy is unreadable for
    the rest of the ten-year retention period. It goes on paper and into part 6 of the
-   Verfahrensdokumentation, not only onto the Pi, which is the machine the copy exists for.
-4. Copy the script to the Pi (`deploy.sh` ships only the image and the compose file, so the
-   repository is not on the server), initialise the repository and run it once:
+   Verfahrensdokumentation, not only onto the server, which is the machine the copy exists for.
+4. Copy the script to the server (`deploy.sh` ships only the image and the compose file, so the
+   repository is not on the server), initialise the repository and run it once. `SERVER` stands
+   for the SSH host the app is deployed to (`DEPLOY_HOST` in `deploy.sh`):
 
    ```sh
-   scp scripts/offsite-backup.sh pi:invoices/offsite-backup.sh    # from the dev machine
-   ssh pi 'sudo apt install -y restic && invoices/offsite-backup.sh init && invoices/offsite-backup.sh'
+   scp scripts/offsite-backup.sh SERVER:invoices/offsite-backup.sh    # from the dev machine
+   ssh SERVER 'sudo apt install -y restic && invoices/offsite-backup.sh init && invoices/offsite-backup.sh'
    ```
 5. Run it daily, an hour after the backup service:
 
@@ -98,7 +99,7 @@ checksum and hash chain verified, and each one is readable without this program.
    ```
 
    Re-copy the script after changing it in the repository; it is the one file of this project
-   that lives on the Pi outside Docker.
+   that lives on the server outside Docker.
 
 Retention off-site: 14 daily snapshots plus one per month for 120 months. Because restic
 deduplicates, keeping ten years of monthly snapshots costs almost nothing beyond the tarballs
