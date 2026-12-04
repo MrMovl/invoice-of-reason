@@ -38,7 +38,7 @@ TABLES = {
     "external_receipts": "Außerhalb dieses Programms vereinnahmte Beträge, nur für die Umsatzgrenzen des § 19 UStG",
     "quotes": "Angebote (keine Buchungsbelege: zählen weder zu Einnahmen noch zu Umsatzgrenzen)",
     "quote_events": "Änderungsprotokoll der Angebote",
-    "locked_years": "Jahresabschluss: Sperren eines Jahres nach Abgabe der EÜR und Wiederöffnen, mit Grund. "
+    "locked_years": "Jahressperre (EÜR abgegeben): Sperren eines Jahres nach Abgabe der EÜR und Wiederöffnen, mit Grund. "
                     "Ein Jahr ist gesperrt, solange sein letzter Eintrag lock ist",
 }
 # Per table, (column, referenced table) for each link; the DTD allows several ForeignKey elements.
