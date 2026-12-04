@@ -5,11 +5,13 @@ import json
 import shutil
 import sqlite3
 import subprocess
+import xml.etree.ElementTree as ET
+import zipfile
 from datetime import date, timedelta
 
 import pytest
 
-from invoices import archive, backup, chain, cli, db, expenses, quotes, system, turnover
+from invoices import archive, backup, chain, cli, db, expenses, export, quotes, system, turnover
 from invoices.config import load_sender, load_settings
 from tests.conftest import csrf_from, invoice_form
 
@@ -366,3 +368,86 @@ def test_customer_autofill_offers_invoice_customers(store, logged_in):
 
 def test_unknown_quote_is_404(logged_in):
     assert logged_in.get("/quotes/99").status_code == 404
+
+
+def test_invoice_cannot_take_a_quote_number(store):
+    s, conn = store
+    issue_quote(s, conn, number="A-2026-001")
+    with pytest.raises(archive.ArchiveError, match="bereits eine Angebotsnummer"):
+        issue_invoice(s, conn, number="A-2026-001", number_override="1", number_reason="x")
+    assert conn.execute("SELECT COUNT(*) FROM invoices").fetchone()[0] == 0
+
+
+def test_dropped_quote_trigger_is_reported(store):
+    s, conn = store
+    issue_quote(s, conn)
+    with conn:
+        conn.execute("DROP TRIGGER quotes_immutable")
+    assert chain.verify_chains(conn) == [("Datenbank", "Schutz-Trigger fehlt: quotes_immutable")]
+    db.init_db(conn)
+    assert chain.verify_chains(conn) == []
+    assert db.last_system_event(conn, "trigger_missing")["detail"] == "quotes_immutable"
+
+
+def test_quote_post_without_csrf_is_refused(logged_in):
+    assert logged_in.post("/quotes", data=quote_form()).status_code == 400
+    assert logged_in.post("/quotes/1/status", data={"status": "accepted"}).status_code == 400
+
+
+# ── Export (Z3) ───────────────────────────────────────────────────────────
+
+
+def test_year_export_carries_only_that_years_quotes_and_their_pdfs(store):
+    s, conn = store
+    old = issue_quote(s, conn, number="A-2025-001", issue_date="2025-12-30", service_from="2025-12-30",
+                      valid_until="2026-01-30")
+    new = issue_quote(s, conn)
+    quotes.set_status(conn, old, "accepted")
+    quotes.set_status(conn, new, "rejected")
+    with zipfile.ZipFile(export.create_export(s, "2026")) as zf:
+        rows = list(csv_rows(zf, "quotes"))
+        assert [r["number"] for r in rows] == ["A-2026-001"]
+        assert rows[0]["valid_until"] == "2026-10-16" and rows[0]["amount_eur"] == "700,00"
+        assert {r["quote_id"] for r in csv_rows(zf, "quote_events")} == {str(new)}
+        assert [n for n in zf.namelist() if n.startswith("archive/angebote/")] == [
+            "archive/angebote/2026/Angebot_A-2026-001_Nordlicht-Werkstatt-GmbH.pdf"]
+    with zipfile.ZipFile(export.create_export(s)) as zf:
+        assert len(list(csv_rows(zf, "quotes"))) == 2
+        assert len([n for n in zf.namelist() if n.startswith("archive/angebote/")]) == 2
+
+
+def test_export_describes_quote_columns(store):
+    s, conn = store
+    issue_quote(s, conn)
+    with zipfile.ZipFile(export.create_export(s)) as zf:
+        root = ET.fromstring(zf.read("index.xml").split(b"\n", 2)[2])
+    tables = {t.findtext("Name"): t for t in root.iter("Table")}
+    assert tables["quotes"].findtext("Description").startswith("Angebote")
+    columns = {c.findtext("Name"): c for c in tables["quotes"].iter()
+               if c.tag in ("VariableColumn", "VariablePrimaryKey")}
+    assert columns["number"].findtext("Description").startswith("Angebotsnummer")
+    assert columns["issue_date"].findtext("Description") == "Angebotsdatum"
+    assert "accepted = angenommen" in columns["status"].findtext("Description")
+    assert columns["valid_until"].find("Date") is not None
+    # Invoices keep their own wording.
+    invoice_columns = {c.findtext("Name"): c.findtext("Description") for c in tables["invoices"].iter()
+                       if c.tag in ("VariableColumn", "VariablePrimaryKey")}
+    assert invoice_columns["number"] == "Rechnungsnummer"
+    fk = tables["quote_events"].find(".//ForeignKey")
+    assert fk.findtext("Name") == "quote_id" and fk.findtext("References") == "quotes"
+
+
+@pytest.mark.skipif(not shutil.which("xmllint"), reason="xmllint not installed")
+def test_export_with_quotes_stays_valid_against_the_dtd(store, tmp_path):
+    from tests.test_export import test_index_xml_is_valid_against_the_official_dtd
+
+    s, conn = store
+    issue_quote(s, conn)
+    test_index_xml_is_valid_against_the_official_dtd(store, tmp_path)
+
+
+def csv_rows(zf, name):
+    import csv
+    import io
+
+    return csv.DictReader(io.StringIO(zf.read(f"{name}.csv").decode("utf-8"), newline=""), delimiter=";")

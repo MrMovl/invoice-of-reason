@@ -108,3 +108,43 @@ def test_new_invoices_record_the_printed_note(env):
     payload = json.loads(conn.execute("SELECT payload_json FROM invoices WHERE id = ?", (inv_id,)).fetchone()[0])
     assert payload["texts"]["small_business_note"] == pdf.SMALL_BUSINESS_NOTE
     conn.close()
+
+
+# SHA-256 of invoice and Stornorechnung PDFs per reportlab version. Rendering is deterministic
+# (invariant canvas, fixed dates), but other reportlab versions may write other bytes, e.g. Debian's
+# package in the Docker build: there the test is skipped instead of failing.
+PINNED = {
+    "5.0.1": {
+        "invoice": "29be43678da8c5c2d55fdb0d8bac762aff08f20b433be2c0a9e09d7f62f7f02f",
+        "invoice_positions": "f8ab42e776d666da64f830565609f57758c28fc94b7557e2bf417e87c3d504ec",
+        "cancellation": "86ebc5445e73577112e816f36d58f781a47744e95012cd3fcf62e4c27443175c",
+    },
+}
+
+
+def pinned_documents(sender):
+    from invoices.pdf import Cancellation
+
+    several = data(items=(item(), item(title="Hosting", description="", amount="120.50")))
+    cancellation = Cancellation(original_number="2026-000", original_date=date(2026, 9, 1), refund=True,
+                                small_business_note=pdf.SMALL_BUSINESS_NOTE)
+    return {
+        "invoice": render_invoice(data(), sender),
+        "invoice_positions": render_invoice(several, sender),
+        "cancellation": render_invoice(data(number="2026-002", amount="-700.00"), sender,
+                                       cancellation=cancellation),
+    }
+
+
+def test_invoice_and_cancellation_bytes_are_pinned():
+    """Changes for other documents (quotes) must leave invoice and cancellation PDFs as they are."""
+    import hashlib
+
+    import reportlab
+
+    expected = PINNED.get(reportlab.Version)
+    if expected is None:
+        pytest.skip(f"no pinned hashes for reportlab {reportlab.Version}")
+    sender = load_sender(Path("config/sender.example.toml"))
+    actual = {name: hashlib.sha256(doc).hexdigest() for name, doc in pinned_documents(sender).items()}
+    assert actual == expected
