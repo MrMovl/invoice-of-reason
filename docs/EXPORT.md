@@ -18,10 +18,10 @@ successful or not, is recorded in the control log (`control_runs.kind = export`)
 
 | File | |
 |------|---|
-| `invoices.csv`, `events.csv`, `expenses.csv`, `expense_events.csv`, `external_receipts.csv`, `system_events.csv`, `control_runs.csv` | One CSV per table. Any table a later migration adds is exported too. |
+| `invoices.csv`, `events.csv`, `expenses.csv`, `expense_events.csv`, `external_receipts.csv`, `quotes.csv`, `quote_events.csv`, `system_events.csv`, `control_runs.csv` | One CSV per table. Any table a later migration adds is exported too. |
 | `index.xml` | GDPdU "Beschreibungsstandard", `<!DOCTYPE DataSet SYSTEM "gdpdu-01-03-2019.dtd">` |
 | `gdpdu-01-03-2019.dtd` | The DTD, which the standard requires next to `index.xml` |
-| `archive/<pdf_path>` | Archived invoice PDFs |
+| `archive/<pdf_path>` | Archived invoice PDFs, and the quote PDFs below `archive/angebote/` |
 | `expenses/<doc_path>` | Uploaded expense documents, original format |
 | `README.txt` | German explanation for the auditor: format, links between tables, status values, event actions |
 

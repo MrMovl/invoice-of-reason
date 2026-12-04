@@ -168,7 +168,7 @@ Fehler), `app_version`, `hash`. Siehe Teil 5.
 ## 3.3 Unveränderbarkeit (Rz. 58, 107–111)
 
 1. **Datenbank-Trigger** brechen jede Änderung der mit „nein“ markierten Felder, jedes Löschen von
-   Rechnungen und Belegen und jede Änderung oder Löschung in den Protokolltabellen ab.
+   Rechnungen, Angeboten und Belegen und jede Änderung oder Löschung in den Protokolltabellen ab.
 2. **Archivdateien** werden exklusiv neu angelegt (bestehende Dateien können nicht überschrieben
    werden), auf Datenträger geschrieben (fsync) und schreibgeschützt (0444). Datensatz und Datei
    werden gemeinsam gespeichert; scheitert eins, wird beides verworfen.

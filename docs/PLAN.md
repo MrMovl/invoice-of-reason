@@ -78,11 +78,13 @@ Geschäftsbrief (§ 147 Abs. 1 Nr. 3 AO), so it is archived like an invoice.
   itself.
 - **Retention:** the uniform `INVOICES_RETENTION_YEARS` (10), which covers the six years of
   § 147 Abs. 3 AO for Handelsbriefe; one rule for every record.
+- **Export:** `quotes.csv` and `quote_events.csv` with their own column descriptions
+  (`export.TABLE_DESCRIPTIONS`), `valid_until` as a date, the foreign key
+  `quote_events.quote_id -> quotes`, the quote PDFs under `archive/angebote/`, filtered by quote
+  date in a year export.
 - **Part B (not built yet):** the "turn into an invoice" button with a two-way link (e.g.
-  `invoices.from_quote_id`, NULL default keeps hashes valid) logged in both histories, the quotes
-  table in the Z3 export with descriptions, the foreign key and the quote PDFs (until then the
-  export carries `quotes`/`quote_events` as generic tables, filtered by year, without the PDFs),
-  2-anwender and 5-iks.
+  `invoices.from_quote_id`, NULL default keeps hashes valid) logged in both histories, plus its
+  foreign key in the export and its steps in 2-anwender.
 
 ## Receipts outside the tool
 
@@ -220,7 +222,7 @@ Done:
 
 Later (not built), see docs/GOBD.md for the full list:
 - Off-site backup target (decide: see BACKUP.md options).
-- Quotes part B: turn an accepted quote into an invoice, quotes in the Z3 export (issue #24).
+- Quotes part B: turn an accepted quote into an invoice (issue #24).
 - VAT (Regelbesteuerung) once no longer Kleinunternehmer.
 - Issuing e-invoices (ZUGFeRD/XRechnung). B2B e-invoicing obligations apply to
   Kleinunternehmer for receiving only (done); issuing stays optional for them.

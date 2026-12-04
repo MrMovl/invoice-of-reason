@@ -41,7 +41,7 @@ Numbers are stable; they are referenced from PRs, code comments and the question
 | 23 | § 13b in foreign currency | done: hint pointing to the BMF average rate (§ 16 Abs. 6 UStG) |
 | 25 | Business share of mixed expenses | done: percentage per document, only that share is deducted |
 | 26 | Wrong uploads on the expense side | done: own invoices refused, near-duplicate hint, voiding in its own block with a reason each way and a `voided` event, payment data kept (GitHub issue #23) |
-| 27 | Angebote part A | done: own tables `quotes`/`quote_events`, own range `A-YYYY-NNN` with gap analysis, archived write-once PDF with checksum, status log in the hash chain, never in any invoice sum or check (GitHub issue #24); **open:** part B, turning a quote into an invoice and the quotes in the Z3 export |
+| 27 | Angebote part A | done: own tables `quotes`/`quote_events`, own range `A-YYYY-NNN` with gap analysis, archived write-once PDF with checksum, status log in the hash chain, never in any invoice sum or check, in the Z3 export with their own descriptions and PDFs (GitHub issue #24); **open:** part B, turning a quote into an invoice |
 
 ## What is open
 

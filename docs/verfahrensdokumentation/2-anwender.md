@@ -299,3 +299,34 @@ Differenzbesteuerung der volle Verkaufserlös, nicht die Marge.
 Zeigt das Ergebnis der Integritätsprüfung (Prüfsummen, Hash-Kette, Trigger), die vorhandenen
 Sicherungen, das Kontrollprotokoll und erzeugt den Datenexport für die Betriebsprüfung
 (Teil 4.6).
+
+## 2.12 Angebote
+
+Ein Angebot ist kein Buchungsbeleg: Es zählt weder zu den Einnahmen (2.8) noch zur Umsatzgrenze
+(2.10) und berührt den Nummernkreis der Rechnungen nicht. Ein versandtes Angebot ist aber ein
+Geschäftsbrief und wird deshalb wie eine Rechnung archiviert.
+
+1. „Angebote“ → „Neues Angebot“. Das Programm schlägt die nächste Nummer im eigenen Schema
+   `A-JJJJ-NNN` vor (z. B. A-2026-003), das Angebotsdatum (heute) und „Angebot gültig bis“ in 30
+   Tagen (höchstens 365 Tage nach dem Angebotsdatum).
+2. Kunde, Leistungsdatum oder -zeitraum und die Positionen wie bei einer Rechnung (2.1) eintragen.
+   Kunden aus Rechnungen und Angeboten werden vorgeschlagen; „Als Vorlage“ übernimmt Kunde und
+   Positionen eines früheren Angebots (ohne Beträge). Es gibt kein Zahlungsziel und keine
+   Prüfung der Umsatzgrenze. Eine abweichende Nummer wird wie bei Rechnungen nur mit Grund
+   angenommen; eine Nummer, die schon eine Rechnung trägt, nie.
+3. „Vorschau“ und „Angebot erstellen“ wie bei Rechnungen. Das PDF trägt den Titel „Angebot“, das
+   Gültigkeitsdatum statt des Zahlungsziels, den § 19-Hinweis und statt der Bankverbindung den Satz
+   „Dieses Angebot gilt bis zum …“. Es wird unter `archive/angebote/<Jahr>/` unveränderbar mit
+   Prüfsumme abgelegt; Nummer, Daten, Kunde, Positionen und Betrag sind ab dann fest.
+
+**Status:** „Offen“, „Angenommen“, „Abgelehnt“, „Abgelaufen“. Auf der Detailseite wird der Status
+mit optionalem Grund gesetzt; einen bereits entschiedenen Status zu ändern („Status korrigieren“)
+geht nur mit Grund. Jede Änderung steht mit altem und neuem Status im Verlauf. Ist das
+Gültigkeitsdatum vorbei und das Angebot noch offen, wird es nur als „Abgelaufen“ angezeigt
+(Filter „Gültigkeit abgelaufen, noch offen“); der Status ändert sich nie von selbst.
+
+**Nummernkreis:** Lücken und Nummern außerhalb des Schemas zeigt die Angebotsliste an, getrennt
+von den Rechnungsnummern.
+
+**Aufbewahrung:** wie alle Datensätze mindestens bis zum 31.12. des Angebotsjahres plus der
+eingestellten Jahre (Teil 3.6).
