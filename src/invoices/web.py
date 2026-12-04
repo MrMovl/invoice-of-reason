@@ -25,6 +25,7 @@ from flask import (
     session,
     url_for,
 )
+from markupsafe import Markup
 
 from . import archive, auth, backup, chain, db, einvoice, expenses, export, system, turnover
 from .config import ConfigError, load_sender
@@ -545,6 +546,9 @@ def expense_upload():
             data = f.read(expenses.MAX_FILE_SIZE + 1)
             created.append(expenses.store_upload(conn, s.expenses_dir, data, f.filename,
                                                  s.retention_years))
+        except expenses.OwnInvoiceError as e:
+            errors.append(Markup('{}: {} <a href="{}">Rechnung {} öffnen</a>').format(
+                f.filename, str(e), url_for("web.invoice_detail", invoice_id=e.invoice_id), e.number))
         except archive.ArchiveError as e:
             errors.append(f"{f.filename}: {e}")
     for message in errors:

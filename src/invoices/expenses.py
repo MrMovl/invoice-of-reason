@@ -89,6 +89,16 @@ class DuplicateError(ArchiveError):
         self.expense_id = expense_id
 
 
+class OwnInvoiceError(ArchiveError):
+    """The upload is a PDF this tool archived as an issued invoice: income, not an expense."""
+
+    def __init__(self, invoice_id: int, number: str):
+        super().__init__(f"Diese Datei ist die eigene Ausgangsrechnung {number}, keine Ausgabe. "
+                         "Nicht als Beleg hochgeladen.")
+        self.invoice_id = invoice_id
+        self.number = number
+
+
 def detect_type(data: bytes) -> str:
     """By content, not by file name. XML counts only if it parses as an e-invoice."""
     for ext, (magic, _mime) in DOC_TYPES.items():
@@ -123,6 +133,11 @@ def store_upload(
     existing = conn.execute("SELECT id FROM expenses WHERE doc_sha256 = ?", (sha,)).fetchone()
     if existing:
         raise DuplicateError(existing["id"])
+    # An own invoice uploaded as an expense would count the income as a cost (invoice_import
+    # checks the same two tables the other way round).
+    own = conn.execute("SELECT id, number FROM invoices WHERE pdf_sha256 = ?", (sha,)).fetchone()
+    if own:
+        raise OwnInvoiceError(own["id"], own["number"])
 
     original_filename = original_filename.replace("\\", "/").rsplit("/", 1)[-1][:200]
     text = extract.pdf_text(data) if doc_type == "pdf" else ""
