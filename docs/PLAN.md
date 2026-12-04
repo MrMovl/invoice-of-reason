@@ -40,11 +40,49 @@ Reachable at `invoices.example.com` behind a login.
 - `system_events`: append-only log of schema migrations, deployed versions and configuration changes
   (sender data, retention). `PRAGMA user_version` counts applied migrations (`db.MIGRATIONS`).
 - `control_runs`: append-only log of verify, backup and restore-test runs with result and version.
-- Hash chain: every row of the four log tables stores `hash` = sha256(previous hash + row content).
-  Invoice and expense events also store `state_hash`, the hash of the record after the change.
+- `quotes`, `quote_events`: Angebote and their history, see "Quotes" below.
+- Hash chain: every row of the log tables stores `hash` = sha256(previous hash + row content).
+  Invoice, expense and quote events also store `state_hash`, the hash of the record after the change.
   `verify` recomputes the chains, compares every record with its latest `state_hash` and checks
   that all protective triggers exist, so dropping a trigger and editing the file is detected.
   New columns must default to NULL or '' (omitted from hashes) or come with a re-seal migration.
+
+## Quotes (Angebote)
+
+Issue #24, part A. A quote is not a Buchungsbeleg, but a sent one is an abgesandter Handels- oder
+Geschäftsbrief (§ 147 Abs. 1 Nr. 3 AO), so it is archived like an invoice.
+
+- **Storage:** own tables `quotes` and `quote_events` (migration 10), not `invoices` with another
+  `kind`. Different number range, retention reasoning and meaning; above all, every existing sum and
+  check over `invoices` (`cash_summary`, `turnover`, `number_gaps`, the list totals) stays free of
+  quotes by construction instead of by a filter each query must remember. Positions live in
+  `payload_json` exactly as on invoices, so there is no positions table.
+- **Numbering:** `A-YYYY-NNN`, checked by `quotes.number_problem` and listed by
+  `quotes.number_gaps` / `number_findings` on the quotes page. A parallel implementation, not a
+  generalised `archive.number_problem`: the invoice functions stay byte for byte as they were. A
+  deviating number needs a logged reason, as for invoices; a quote can never take an invoice number.
+- **Form:** like the invoice form (customer autofill from invoices and quotes, several positions,
+  service period, "Angebot gültig bis", default 30 days, at most 365). No payment terms, no due
+  date, no bank data, no turnover check.
+- **PDF:** the invoice layout with `pdf.Quote`: title "Angebot", "Angebotsnummer", "Angebot gültig
+  bis" instead of the Zahlungsziel, and a one-line "Hinweis" ("Dieses Angebot gilt bis zum …")
+  instead of the bank block. The § 19 note is printed in the current wording (open question for the
+  Steuerberater). Invoice and cancellation PDFs render byte-identical to before.
+- **Archive:** `data/archive/angebote/<year>/Angebot_<number>_<customer>.pdf`, written once,
+  read-only, SHA-256 in the row, row and file committed together. Below `archive/`, so backups,
+  restores and their read-only rule cover quotes unchanged. `verify`, backups, the restore test and
+  the backups page check quote PDFs too.
+- **Status:** `open`, `accepted`, `rejected`, `expired`; each change is a `status:<new>` event
+  "Status: alt → neu", with an optional reason, and a required one when a decided quote is changed
+  again. An open quote past `valid_until` is only displayed as expired; nothing changes a status by
+  itself.
+- **Retention:** the uniform `INVOICES_RETENTION_YEARS` (10), which covers the six years of
+  § 147 Abs. 3 AO for Handelsbriefe; one rule for every record.
+- **Part B (not built yet):** the "turn into an invoice" button with a two-way link (e.g.
+  `invoices.from_quote_id`, NULL default keeps hashes valid) logged in both histories, the quotes
+  table in the Z3 export with descriptions, the foreign key and the quote PDFs (until then the
+  export carries `quotes`/`quote_events` as generic tables, filtered by year, without the PDFs),
+  2-anwender and 5-iks.
 
 ## Receipts outside the tool
 
@@ -177,10 +215,13 @@ Done:
   summary. Included in verify and backups.
 - GoBD: hash chain over all logs, control log, Z3 export, Programmidentität, retention per record.
 - § 19 UStG: turnover limit monitor with receipts recorded outside the tool.
+- Quotes (Angebote), part A: form, own number range with gap analysis, archived PDF, status with
+  log, list and detail pages.
 
 Later (not built), see docs/GOBD.md for the full list:
 - Off-site backup target (decide: see BACKUP.md options).
-- Multiple line items, VAT (Regelbesteuerung) once no longer Kleinunternehmer.
+- Quotes part B: turn an accepted quote into an invoice, quotes in the Z3 export (issue #24).
+- VAT (Regelbesteuerung) once no longer Kleinunternehmer.
 - Issuing e-invoices (ZUGFeRD/XRechnung). B2B e-invoicing obligations apply to
   Kleinunternehmer for receiving only (done); issuing stays optional for them.
 - Sending invoices by email.

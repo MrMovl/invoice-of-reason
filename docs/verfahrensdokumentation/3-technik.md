@@ -10,7 +10,8 @@ nummerierte Migrationen `MIGRATIONS`).
 | `web.py`, `templates/` | Weboberfläche, Formulare, Anzeige |
 | `auth.py` | Anmeldung, CSRF-Schutz, Sperre nach Fehlversuchen |
 | `archive.py` | Rechnungen: Nummernkreis, Erstellen, Status, Notizen, Prüfsummen |
-| `pdf.py` | Erzeugung des Rechnungs-PDF |
+| `quotes.py` | Angebote: eigener Nummernkreis, Erstellen, Status, Notizen, Prüfsummen |
+| `pdf.py` | Erzeugung des Rechnungs-PDF, auch für Stornorechnungen und Angebote |
 | `expenses.py` | Belege: Hochladen, Prüfen, Änderungsprotokoll, Summen |
 | `extract.py`, `einvoice.py` | Wertevorschläge aus PDF-Text, XRechnung/UBL/CII und ZUGFeRD |
 | `db.py`, `chain.py` | Schema, Migrationen, Protokolle, Hash-Kette und deren Prüfung |
@@ -52,6 +53,35 @@ Alle Zeitstempel (`created_at`, `updated_at`, `at`) sind UTC im Format ISO 8601
 | `retain_until` | Frühestes Ende der Aufbewahrung (31.12. des Rechnungsjahres + eingestellte Jahre), Mindestfrist (3.6) | nein |
 | `created_at`, `updated_at` | Erfassung, letzte Änderung | `updated_at` ja |
 
+### quotes – Angebote (ein Datensatz je Angebot)
+
+Angebote stehen bewusst in einer eigenen Tabelle und nicht als weitere Art in `invoices`: Ein
+Angebot ist kein Buchungsbeleg (es entsteht weder eine Forderung noch ein Zahlungseingang), hat
+einen eigenen Nummernkreis und eine eigene Bedeutung. Eine eigene Tabelle hält jede Summe und jede
+Prüfung über `invoices` (Einnahmen-Überschuss-Übersicht, Umsatzgrenze nach § 19 UStG,
+Nummernkreis und Lückenanalyse der Rechnungen) schon durch ihren Aufbau frei von Angeboten; bei
+einer weiteren Art in `invoices` müsste jede dieser Abfragen sie ausdrücklich ausschließen.
+
+| Feld | Bedeutung | änderbar |
+|---|---|---|
+| `id` | interne laufende Nummer | nein |
+| `number` | Angebotsnummer, eindeutig, eigener Nummernkreis `A-JJJJ-NNN`; nie gleich einer Rechnungsnummer | nein |
+| `issue_date` | Angebotsdatum | nein |
+| `service_date` | Leistungsdatum/-zeitraum wie gedruckt | nein |
+| `valid_until` | „Angebot gültig bis“ | nein |
+| `customer_name`, `customer_street`, `customer_city` | Kunde wie auf dem Angebot | nein |
+| `title`, `description` | Leistung, gebildet wie bei `invoices`; die Positionen stehen in `payload_json` | nein |
+| `amount_cents` | Angebotssumme in Cent (größer 0) | nein |
+| `status` | `open` offen, `accepted` angenommen, `rejected` abgelehnt, `expired` abgelaufen. Nach Ablauf von `valid_until` wird ein offenes Angebot nur als abgelaufen angezeigt; der Status ändert sich nie von selbst | ja, protokolliert |
+| `notes` | interne Notiz | ja, protokolliert |
+| `pdf_path` | Pfad unter `data/archive/`: `angebote/<Jahr>/Angebot_<Nummer>_<Kunde>.pdf` | nein |
+| `pdf_sha256`, `pdf_size` | Prüfsumme und Größe der PDF | nein |
+| `payload_json` | vollständige Eingabedaten (`quote`: Felder, `valid_until`, Positionen `items`, Summe `amount`), Absenderdaten und die gedruckten Texte (`texts.small_business_note`, `texts.closing`) zum Erstellungszeitpunkt | nein |
+| `retain_until` | Frühestes Ende der Aufbewahrung (31.12. des Angebotsjahres + eingestellte Jahre), Mindestfrist (3.6) | nein |
+| `created_at`, `updated_at` | Erfassung, letzte Änderung | `updated_at` ja |
+
+Ein Trigger verhindert das Löschen, ein weiterer jede Änderung der mit „nein“ markierten Felder.
+
 ### expenses – Eingangsbelege (ein Datensatz je hochgeladener Datei)
 
 | Feld | Bedeutung | änderbar |
@@ -78,12 +108,12 @@ Alle Zeitstempel (`created_at`, `updated_at`, `at`) sind UTC im Format ISO 8601
 | `retain_until` | Frühestes Ende der Aufbewahrung (31.12. des Upload-Jahres + eingestellte Jahre), Mindestfrist (3.6) | nein |
 | `created_at`, `updated_at` | Erfassung (Hochladen), letzte Änderung | `updated_at` ja |
 
-### events, expense_events – Verlauf je Rechnung bzw. Beleg
+### events, expense_events, quote_events – Verlauf je Rechnung, Beleg bzw. Angebot
 
 | Feld | Bedeutung |
 |---|---|
 | `id` | laufende Nummer, lückenlos |
-| `invoice_id` / `expense_id` | Verweis auf `invoices.id` / `expenses.id` |
+| `invoice_id` / `expense_id` / `quote_id` | Verweis auf `invoices.id` / `expenses.id` / `quotes.id` |
 | `at` | Zeitpunkt (UTC) |
 | `action` | Art, siehe unten |
 | `detail` | Inhalt; bei Änderungen `Feld: alt → neu`, mehrere durch `; ` getrennt; Texte in „…“, leer als `–` |
@@ -101,6 +131,11 @@ Aktionen `expense_events`: `uploaded` hochgeladen (`sha256=…`), `reviewed` ers
 gespeichert, `updated` später geändert, `voided` verworfen und `unvoided` Verwerfen aufgehoben
 (jeweils Statuswechsel und Grund, Anwender 2.7), `sealed` wie oben. Verwerfungen vor Einführung
 von `voided` stehen als `reviewed` bzw. `updated` mit „Status: … → Verworfen“.
+
+Aktionen `quote_events`: `created` erstellt (Detail: `sha256=<PDF-Prüfsumme>`, ggf. Grund für
+abweichende Nummer), `status:open`, `status:accepted`, `status:rejected`, `status:expired`
+Statuswechsel („Status: alt → neu“, ggf. „Grund: …“; wer einen bereits entschiedenen Status
+ändert, muss einen Grund angeben), `notes` Notiz geändert.
 
 ### external_receipts – außerhalb erfasste Umsätze (nur anfügbar)
 
@@ -158,15 +193,16 @@ Fehler), `app_version`, `hash`. Siehe Teil 5.
 
 Wer Zugriff auf die Datenbankdatei hat, könnte Trigger entfernen. Deshalb gilt zusätzlich:
 
-- **Kette:** In jeder der vier Protokolltabellen ist
+- **Kette:** In jeder Protokolltabelle (`events`, `expense_events`, `quote_events`,
+  `system_events`, `control_runs`, `external_receipts`) ist
   `hash = SHA-256(hash des Eintrags mit id−1 als Hex-Text, beim ersten Eintrag leer || kanonisch(Eintrag ohne hash))`.
 - **Kanonische Form:** JSON-Objekt aller Spalten, Schlüssel sortiert, ohne Felder mit NULL oder
   leerem Text, ohne Leerzeichen zwischen Elementen, UTF-8 ohne Escape von Nicht-ASCII-Zeichen.
-- **Zustand:** `state_hash` in `events`/`expense_events` = SHA-256(kanonisch(Datensatz aus
-  `invoices`/`expenses` nach der Änderung, ohne `updated_at`)).
+- **Zustand:** `state_hash` in `events`/`expense_events`/`quote_events` = SHA-256(kanonisch(Datensatz
+  aus `invoices`/`expenses`/`quotes` nach der Änderung, ohne `updated_at`)).
 - **Prüfung** (`invoices verify`, jede Sicherung, Backups-Seite, Export, Wiederherstellungstest):
   - lückenlose ids und korrekte Hashes in jeder Kette,
-  - für jede Rechnung und jeden Beleg stimmt der `state_hash` des letzten Verlaufseintrags mit dem
+  - für jede Rechnung, jeden Beleg und jedes Angebot stimmt der `state_hash` des letzten Verlaufseintrags mit dem
     aktuellen Datensatz überein (erkennt Änderungen ohne Protokoll),
   - alle Schutz-Trigger des aktuellen Schemastands sind vorhanden.
 - **Anker:** Jede Sicherung speichert im Manifest den letzten Eintrag (id, hash) jeder Kette. Der
@@ -216,6 +252,12 @@ Maßgeblich sind die GoBD in der Fassung vom 14.07.2025.
   soweit und solange die Unterlagen für Steuern von Bedeutung sind, deren Festsetzungsfrist noch
   nicht abgelaufen ist (§ 147 Abs. 3 AO). Das Programm löscht nichts, auch nicht nach diesem
   Datum.
+- Angebote: Ein versandtes Angebot ist ein abgesandter Handels- oder Geschäftsbrief (§ 147 Abs. 1
+  Nr. 3 AO, 6 Jahre). Das Programm archiviert jedes Angebot bei der Erstellung wie eine Rechnung (PDF einmalig
+  geschrieben, schreibgeschützt, Prüfsumme) und wendet dieselbe einheitliche Frist von 10 Jahren an:
+  Sie deckt die 6 Jahre ab, ein angenommenes Angebot gehört zur späteren Rechnung, und eine
+  einzige Regel vermeidet Fehler bei der Einordnung. Ein nie versandter Entwurf wäre nicht
+  aufbewahrungspflichtig (Rz. 5); ihn trotzdem aufzubewahren schadet nicht.
 - Kryptografie: Keine Verschlüsselung der Daten im Programm. Verschlüsselung der auswärtigen
   Sicherung siehe Teil 6 (Schlüssel für die gesamte Frist verfügbar halten, Rz. 134).
 
@@ -236,3 +278,5 @@ ausgeführter Migrationen. Migrationen ändern nur Struktur oder Format, nie Inh
 | 6 | Spalte `treatment` in `expenses` (Vorgabe leer, Hashes bleiben gültig) |
 | 7 | Spalten `kind` und `cancels_invoice_id` in `invoices`, eindeutiger Index auf `cancels_invoice_id`, Trigger `invoices_cancellation_reference`; `invoices_immutable` mit beiden Spalten neu erstellt (Vorgaben leer bzw. NULL, Hashes bleiben gültig) |
 | 8 | Tabelle `external_receipts` mit Anfüge-Triggern, Teil der Hash-Kette |
+| 9 | Spalte `business_percent` in `expenses` (Vorgabe NULL, Hashes bleiben gültig) |
+| 10 | Tabellen `quotes` und `quote_events` mit Lösch-, Unveränderbarkeits- und Anfüge-Triggern; `quote_events` von Anfang an mit `hash` und `state_hash` Teil der Hash-Kette. Nur neue Tabellen: kein bestehender Datensatz, Hash oder Trigger ändert sich, `invoices verify` bleibt auf einer bestehenden Datenbank grün |
