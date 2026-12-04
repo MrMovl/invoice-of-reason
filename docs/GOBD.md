@@ -29,7 +29,7 @@ Numbers are stable; they are referenced from PRs, code comments and the question
 | 11 | Read-only auditor login (Z1) | **open, optional:** the Z3 export usually suffices at this size |
 | 12 | Lock a year after the EÜR is filed | done: `locked_years` (append-only, hash chain), lock (refused while unreviewed uploads count in the year) and unlock with a reason on the "Jahre" page and the CLI, both in the system log; a locked year refuses changes to its figures in Python and in triggers, corrections in an open year stay possible; a reopened year is flagged on every page; state in the overviews, the report and the Z3 export |
 | 13 | Map categories to Anlage-EÜR lines (Rz. 97) | done: lines and texts per form year as data (`euer_zeilen.toml`, forms 2025 and 2026 checked against the BMF forms, sources cited; no form for 2024 and earlier, shown as missing instead of borrowed), categories to lines with a marked fallback, page "Anlage EÜR" per year with drill-down, reconciled to the cent with the overview, in the Z3 export (`euer_zeilen`, `euer_belege`); no migration, the mapping version is in the docs and on page and export; **open:** questions 16–23 below |
-| 14 | Persistent login log | **open, optional** |
+| 14 | Persistent login log | done: `login_events` (migration 13, append-only, hash chain, in trigger check, backup manifest and restore test): login, failure, refused attempt during the lockout, logout, rejected or expired session, with UTC time, account and role (seam for #11), shortened IP (/24, /48), truncated user agent; never a password or an unknown username; repeated failures collapsed into summary rows with a count, capped per hour; a failing write never blocks a login; page "Anmeldeprotokoll" with filters and a hint after 10 failures; not in the Z3 export, decided below; **open:** question 24 |
 | 15 | Issue e-invoices (ZUGFeRD/Factur-X) | **open, optional:** Kleinunternehmer are exempt (§ 34a UStDV); needed once the business leaves § 19, together with VAT support. Needs a spike: PDF/A-3 from reportlab plus `factur-x` on armv7 |
 | 16 | § 19 note in the 2025 wording (§ 34a Nr. 5 UStDV) | done; invoices created earlier keep the old sentence |
 | 17 | GoBD as amended 14.07.2025, retention since BEG IV | done: documentation only, no code change needed |
@@ -59,7 +59,7 @@ Numbers are stable; they are referenced from PRs, code comments and the question
    (Rz. 134), and a restore test belongs in the control log once a year.
 3. **Test import of the export (#4).** `index.xml` is validated against the official DTD in the
    tests, but the ZIP has never been imported into the tax office's audit software (IDEA).
-4. **Optional items #11, #14, #15** as listed in the table.
+4. **Optional items #11, #15** as listed in the table.
 5. **Questions for the Steuerberater** below.
 
 ## How the requirements are met
@@ -125,6 +125,8 @@ first pass, for the git history:
 | 27 | Angebote part A | `feat/quotes` |
 | 27 | Angebote part B, quote to invoice | `feat/quote-to-invoice` |
 | 12 | Lock a year after the EÜR is filed | `feat/year-lock` |
+| 13 | Anlage-EÜR lines | `feat/euer-lines` |
+| 14 | Persistent login log | `feat/login-log` |
 
 ## Questions for the Steuerberater
 
@@ -255,9 +257,28 @@ questions are kept privately outside this repository.
     39/40), and "Gebühren" may be bank fees (usually übrige, 60/61) or public fees (Beiträge,
     Gebühren, Abgaben, 49/50). Which lines are right, and should the tool ask for more specific
     category names instead? (#13)
+24. **Login log and data protection (for data protection advice rather than tax).** The login log
+    (`login_events`) is append-only and never deleted, like every log of the tool. It stores, per
+    login, failure and logout, the network of the client's IP address shortened to /24 (IPv4) or
+    /48 (IPv6), the browser's user agent (120 characters) and, for known accounts only, the account
+    name; full IP addresses of failures are only in the server journal with its own retention.
+    Data subjects are the owner and strangers trying to log in. Legal basis assumed: Art. 6 Abs. 1
+    Buchst. f DSGVO (security of the system, proof of access control under GoBD Rz. 103). (a) Is a
+    shortened network still personal data that needs a deletion period (Art. 5 Abs. 1 Buchst. e,
+    Art. 17 DSGVO), or is keeping it as long as the other records (10 years) justified as part of
+    the documented access control? (b) If a period is needed, which one, and is it acceptable that
+    the tool keeps the rows and the period is met by leaving them out of every copy handed over
+    (they are already not in the Z3 export)? (c) Is the login log itself something the GoBD
+    expect to be kept, or only the description of the access control in the
+    Verfahrensdokumentation? (#14)
 
 ### Decided
 
+- **The login log is not in the Z3 export** (#14). It documents access to the program, not
+  business transactions: no Buchungsbeleg, no record of the books, so not part of the data access
+  of Rz. 158 ff., and it holds personal data of strangers. It is part of the database, so it is in
+  every backup and checked with it, and an auditor can be shown the page. Only shortened IP
+  networks are stored, so that "nothing deleted" does not mean keeping full addresses for years.
 - **The Anlage-EÜR mapping is not stored per locked year** (#13). The lines are computed from the
   bookings and `euer_zeilen.toml`, whose version is shown on the page and in the export; the
   program version in operation is logged in `system_events`, so the mapping that applied at any
@@ -296,3 +317,4 @@ questions are kept privately outside this repository.
 6. Angebote part B: turning an accepted quote into an invoice (#27, GitHub issue #24).
 7. Year lock after the EÜR is filed (#12).
 8. Anlage-EÜR lines per form year, reconciliation and export (#13).
+9. Persistent login log (#14).
