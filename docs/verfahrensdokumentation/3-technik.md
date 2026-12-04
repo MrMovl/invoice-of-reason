@@ -155,6 +155,23 @@ Statuswechsel („Status: alt → neu“, ggf. „Grund: …“; wer einen berei
 
 Nur für die Umsatzgrenzen des § 19 UStG (2.10); nicht Teil der Einnahmen-Überschuss-Rechnung.
 
+### locked_years – Jahresabschluss (nur anfügbar)
+
+| Feld | Bedeutung |
+|---|---|
+| `id` | laufende Nummer, lückenlos |
+| `year` | Geschäftsjahr `JJJJ` |
+| `action` | `lock` = abgeschlossen, `unlock` = wieder geöffnet |
+| `reason` | Grund, Pflicht (ein Check verbietet leeren Text) |
+| `filed_on` | Tag der Abgabe der EÜR, optional, nur bei `lock` |
+| `at` | Zeitpunkt (UTC) |
+| `hash` | Glied der Hash-Kette (3.4) |
+
+Ein Jahr ist gesperrt, solange sein neuester Eintrag `lock` ist. Abschließen und Wiederöffnen
+wechseln sich je Jahr ab (Trigger `locked_years_alternate`); Änderungen und Löschungen verbieten
+Anfüge-Trigger. Jeder Schritt steht zusätzlich als `year_locked` bzw. `year_unlocked` im
+Systemprotokoll. Bedienung und Wirkung: Teil 2.13.
+
 ### system_events – Systemprotokoll
 
 | `action` | `detail` |
@@ -163,6 +180,8 @@ Nur für die Umsatzgrenzen des § 19 UStG (2.10); nicht Teil der Einnahmen-Über
 | `schema_migration` | `<Nummer>: <Beschreibung>` der ausgeführten Schemaänderung |
 | `config_changed` | vollständige neue Konfiguration als JSON: Aufbewahrungsjahre, Anzahl Sicherungen, Gründungsjahr (`founding_year`), Absenderdaten |
 | `trigger_missing` | beim Start fehlende Schutz-Trigger (werden wiederhergestellt; der Eintrag bleibt als Hinweis auf einen Eingriff) |
+| `year_locked` | `<Jahr> abgeschlossen` bzw. `erneut abgeschlossen`, Grund, ggf. Abgabedatum der EÜR und Hinweis auf ungeprüfte Belege des Jahres |
+| `year_unlocked` | `<Jahr> wieder geöffnet`, Grund |
 
 ### control_runs – Kontrollprotokoll
 
@@ -192,13 +211,31 @@ Fehler), `app_version`, `hash`. Siehe Teil 5.
    wirken nur auf künftige Rechnungen; die Daten zum Erstellungszeitpunkt stehen in `payload_json`
    (Stammdatenhistorie, Rz. 59 Beispiel 4).
 7. **Hash-Kette und Trigger-Prüfung** (3.4) erkennen Eingriffe unter Umgehung der Trigger.
+8. **Jahresabschluss:** In einem abgeschlossenen Jahr (Tabelle `locked_years`) brechen Trigger
+   jede Änderung ab, die seine Zahlen ändern würde. Die Regeln prüft `yearlock.py` vorher mit einer
+   lesbaren Meldung; die Trigger sind die zweite Linie gegen Zugriffe an der Anwendung vorbei.
+   Ein Jahr gilt als gesperrt, wenn der neueste Eintrag in `locked_years` für dieses Jahr `lock`
+   ist; die Trigger lesen das bei jeder Prüfung frisch.
+
+   | Trigger | bricht ab |
+   |---|---|
+   | `invoices_locked_year_insert` | neue Rechnung oder Stornorechnung mit Rechnungsdatum im gesperrten Jahr, oder mit Zahlungsdatum darin |
+   | `invoices_locked_year_update` | Änderung von `status`, `paid_date` oder `payment_method`, wenn sich Zahlungsdatum, Zahlungsart oder die Frage ändert, ob die Zahlung zählt (Einnahme: Rechnung bezahlt oder storniert mit Zahlungsdatum; Erstattung: Stornorechnung bezahlt), und das alte oder neue Zahlungsdatum im gesperrten Jahr liegt |
+   | `expenses_locked_year_insert` | neuer bezahlter Beleg mit Buchungsdatum (3.5) im gesperrten Jahr, neuer § 13b-Beleg mit § 13b-Datum (Rechnungsdatum, sonst Zahlung, sonst Hochladen) darin |
+   | `expenses_locked_year_booking` | Änderung eines Buchungsfelds (alle Felder außer `notes`, `reviewed` und den Dokumentfeldern), wenn der Beleg vorher oder nachher bezahlt ist und im gesperrten Jahr gebucht wird; Verwerfen und Zurückholen eingeschlossen |
+   | `expenses_locked_year_reverse_charge` | Änderung von § 13b-Jahr, Betrag oder Zählen (§ 13b markiert und nicht verworfen) eines § 13b-Belegs, dessen altes oder neues § 13b-Datum im gesperrten Jahr liegt |
+   | `external_receipts_locked_year` | neuer externer Umsatz mit Datum im gesperrten Jahr |
+
+   Ein `UPDATE`, das einen Wert unverändert schreibt, wird nicht abgebrochen: Die Bedingungen
+   vergleichen alten und neuen Wert. Notizen, das Prüfkennzeichen und offene Posten (Rechnung oder
+   Beleg ohne Zahlung) berühren kein gesperrtes Jahr.
 
 ## 3.4 Hash-Kette (Rz. 110)
 
 Wer Zugriff auf die Datenbankdatei hat, könnte Trigger entfernen. Deshalb gilt zusätzlich:
 
 - **Kette:** In jeder Protokolltabelle (`events`, `expense_events`, `quote_events`,
-  `system_events`, `control_runs`, `external_receipts`) ist
+  `system_events`, `control_runs`, `external_receipts`, `locked_years`) ist
   `hash = SHA-256(hash des Eintrags mit id−1 als Hex-Text, beim ersten Eintrag leer || kanonisch(Eintrag ohne hash))`.
 - **Kanonische Form:** JSON-Objekt aller Spalten, Schlüssel sortiert, ohne Felder mit NULL oder
   leerem Text, ohne Leerzeichen zwischen Elementen, UTF-8 ohne Escape von Nicht-ASCII-Zeichen.
@@ -285,3 +322,4 @@ ausgeführter Migrationen. Migrationen ändern nur Struktur oder Format, nie Inh
 | 9 | Spalte `business_percent` in `expenses` (Vorgabe NULL, Hashes bleiben gültig) |
 | 10 | Tabellen `quotes` und `quote_events` mit Lösch-, Unveränderbarkeits- und Anfüge-Triggern; `quote_events` von Anfang an mit `hash` und `state_hash` Teil der Hash-Kette. Nur neue Tabellen: kein bestehender Datensatz, Hash oder Trigger ändert sich, `invoices verify` bleibt auf einer bestehenden Datenbank grün |
 | 11 | Spalte `from_quote_id` in `invoices` (Verweis auf `quotes`, Vorgabe NULL: die kanonische Form lässt NULL weg, Hashes und `state_hash` bestehender Datensätze bleiben gültig), Index darauf, Trigger `invoices_quote_reference`, `invoices_quote_single`, `invoices_quote_single_reopen` und `quotes_invoiced_stay_accepted`; `invoices_immutable` mit der Spalte neu erstellt |
+| 12 | Tabelle `locked_years` mit Anfüge-Triggern und `locked_years_alternate`, Teil der Hash-Kette; Sperr-Trigger `invoices_locked_year_insert`, `invoices_locked_year_update`, `expenses_locked_year_insert`, `expenses_locked_year_booking`, `expenses_locked_year_reverse_charge`, `external_receipts_locked_year` (3.3 Nr. 8). Nur eine neue Tabelle und neue Trigger: kein bestehender Datensatz, Hash, `state_hash` oder Trigger ändert sich, und ohne Eintrag in `locked_years` greift keiner der neuen Trigger; `invoices verify` bleibt auf einer bestehenden Datenbank grün. Die Trigger-Prüfung und die Wiederherstellung fehlender Trigger beim Start erfassen die neuen Trigger wie alle anderen |

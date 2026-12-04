@@ -27,7 +27,7 @@ Numbers are stable; they are referenced from PRs, code comments and the question
 | 9 | Cancellation document | done: Stornorechnung, see [CANCELLATION.md](CANCELLATION.md) |
 | 10 | Hash chain, trigger check | done: all logs chained, record states sealed, triggers restored and logged |
 | 11 | Read-only auditor login (Z1) | **open, optional:** the Z3 export usually suffices at this size |
-| 12 | Lock a year after the EÜR is filed | **open, optional** |
+| 12 | Lock a year after the EÜR is filed | done: `locked_years` (append-only, hash chain), lock and unlock with a reason on the "Jahre" page and the CLI, both in the system log; a locked year refuses changes to its figures in Python and in triggers, corrections in an open year stay possible; a reopened year is flagged on every page; state in the overviews, the report and the Z3 export |
 | 13 | Map categories to Anlage-EÜR lines (Rz. 97) | **open, optional** |
 | 14 | Persistent login log | **open, optional** |
 | 15 | Issue e-invoices (ZUGFeRD/Factur-X) | **open, optional:** Kleinunternehmer are exempt (§ 34a UStDV); needed once the business leaves § 19, together with VAT support. Needs a spike: PDF/A-3 from reportlab plus `factur-x` on armv7 |
@@ -59,7 +59,7 @@ Numbers are stable; they are referenced from PRs, code comments and the question
    (Rz. 134), and a restore test belongs in the control log once a year.
 3. **Test import of the export (#4).** `index.xml` is validated against the official DTD in the
    tests, but the ZIP has never been imported into the tax office's audit software (IDEA).
-4. **Optional items #11–#15** as listed in the table.
+4. **Optional items #11, #13–#15** as listed in the table.
 5. **Questions for the Steuerberater** below.
 
 ## How the requirements are met
@@ -124,6 +124,7 @@ first pass, for the git history:
 | 26 | Wrong uploads on the expense side | `fix/expense-void` |
 | 27 | Angebote part A | `feat/quotes` |
 | 27 | Angebote part B, quote to invoice | `feat/quote-to-invoice` |
+| 12 | Lock a year after the EÜR is filed | `feat/year-lock` |
 
 ## Questions for the Steuerberater
 
@@ -170,8 +171,12 @@ questions are kept privately outside this repository.
    in the note; a partly private expense uses the business share instead (#25). (#26)
 10. **Documents from a previous year.** May a document found late simply be booked now with its own
     dates (so it counts in the year of payment), or does it need a correction procedure, in
-    particular when the EÜR of that year is already filed? The tool books it with its own dates
-    and has no year lock yet (#12). (#26)
+    particular when the EÜR of that year is already filed? The tool's position since the year lock
+    (#12): the document is always archived; if it was paid in an open year it is booked there; if
+    it was paid in a locked year, the booking is refused and the document stays open until the
+    owner decides with the Steuerberater whether the filed EÜR is corrected (then the year is
+    reopened with a reason and locked again afterwards). Is that the right procedure, or should a
+    small late expense of a filed year rather be booked in the current year? (#26, #12)
 11. **Third-party personal data in a document.** If someone whose personal data appears in an
     uploaded document demands erasure (Art. 17 DSGVO), does the retention duty of § 147 AO override
     it (Art. 17 Abs. 3 lit. b DSGVO), and are restricted access or redaction of a copy permissible?
@@ -184,6 +189,19 @@ questions are kept privately outside this repository.
     amounts, is the quote with its status and the invoice enough, or should the reason for the
     difference be recorded? The tool requires no reason: it shows a non-blocking hint and records
     both totals in the invoice history; a reason can go into the invoice note. (#27)
+
+14. **Unlocking a filed year at all.** The tool allows unlocking a locked year with a reason; the
+    step is logged in a hash chain and the year is flagged on every page until it is locked again.
+    Is that the right balance, or should a filed year stay closed for good, so that every later
+    change goes through counter-entries in the current year? A berichtigte EÜR (§ 153 AO) needs the
+    old year's figures changed, which speaks for allowing it. (#12)
+15. **What a lock should cover.** The lock refuses changes to the figures of the year: receipts and
+    refunds by payment date, expenses by booking date, § 13b sums by document date, new documents
+    dated in it. It allows notes, the late payment of an open item of the locked year in an open
+    year, a Stornorechnung dated today for an invoice of the locked year, and archiving an upload
+    dated in it (recorded as open). Should the lock also cover the § 19 turnover of the previous
+    year (it does, through the payment dates), open invoices issued in the locked year (they count
+    nowhere until paid), or anything else the Steuerberater relies on after filing? (#12)
 
 ### Decided
 
@@ -218,3 +236,4 @@ questions are kept privately outside this repository.
 4. Wrong uploads on the expense side (#26, GitHub issue #23).
 5. Angebote part A (#27, GitHub issue #24).
 6. Angebote part B: turning an accepted quote into an invoice (#27, GitHub issue #24).
+7. Year lock after the EÜR is filed (#12).

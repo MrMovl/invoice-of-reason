@@ -27,7 +27,7 @@ from flask import (
 )
 from markupsafe import Markup
 
-from . import archive, auth, backup, chain, db, einvoice, expenses, export, quotes, system, turnover
+from . import archive, auth, backup, chain, db, einvoice, expenses, export, quotes, system, turnover, yearlock
 from .config import ConfigError, load_sender
 from .pdf import LayoutOverflowError, format_amount, format_date
 
@@ -144,6 +144,8 @@ def inject_globals():
         "quote_status_labels": quotes.STATUS_NAMES,
         "current_user": session.get("user"),
         "app_version": system.app_version(),
+        # A year unlocked after its EÜR was filed is flagged on every page until it is locked again.
+        "reopened_years": yearlock.reopened(get_db()) if session.get("user") else [],
     }
 
 
@@ -265,8 +267,14 @@ def invoice_list():
     return render_template("list.html", turnover=_turnover(conn), rows=rows, years=years, year=year, status=status,
                            q=q, totals=totals, today=today,
                            cash=expenses.cash_summary(conn, year),
+                           year_lock=_year_lock(conn, year),
                            number_findings=archive.number_findings(conn),
                            receipt_findings=archive.lost_receipt_findings(conn))
+
+
+def _year_lock(conn, year: str):
+    """The last lock of a year that is locked now, for the overviews; None otherwise."""
+    return yearlock.last_lock(conn, year) if year in yearlock.locked(conn) else None
 
 
 def _turnover(conn) -> turnover.Status:
@@ -742,6 +750,7 @@ def expense_list():
                            category=category, categories=_categories(conn), review=review,
                            q=q, totals=totals, late=late, review_days=expenses.REVIEW_DAYS, rc=rc, asset=asset,
                            dup=dup, own_invoices=expenses.own_invoice_findings(conn),
+                           year_lock=_year_lock(conn, year),
                            rc_summary=expenses.reverse_charge_summary(
                                conn, int(year) if re.fullmatch(r"\d{4}", year) else date.today().year))
 
@@ -908,6 +917,56 @@ def expense_file(expense_id: int):
         return resp
     return send_file(path, mimetype=expenses.mimetype(row["doc_type"]),
                      as_attachment=not inline, download_name=Path(row["doc_path"]).name)
+
+
+# ── Years ─────────────────────────────────────────────────────────────────
+
+
+@bp.get("/jahre")
+@auth.login_required
+def year_list():
+    conn = get_db()
+    booked = expenses.booking_date_sql()
+    found = {r[0] for r in conn.execute(
+        "SELECT substr(issue_date, 1, 4) FROM invoices UNION SELECT substr(paid_date, 1, 4) FROM invoices"
+        f" UNION SELECT substr({booked}, 1, 4) FROM expenses UNION SELECT substr(received_on, 1, 4)"
+        " FROM external_receipts") if r[0]}
+    states = yearlock.latest(conn)
+    this_year = date.today().year
+    years = sorted(found | set(states) | {str(this_year - 1)}, reverse=True)
+    rows = [{"year": y, "state": states.get(y), "last_lock": yearlock.last_lock(conn, y),
+             "past": int(y) < this_year,
+             "cash": expenses.cash_summary(conn, y)} for y in years]
+    return render_template("years.html", rows=rows, history=yearlock.history(conn), today=date.today().isoformat())
+
+
+@bp.post("/jahre/abschliessen")
+@auth.login_required
+def year_lock():
+    try:
+        filed_on = archive.parse_date(request.form.get("filed_on"), "Abgabedatum", required=False)
+        year = request.form.get("year", "")
+        hints = yearlock.lock_year(get_db(), year, request.form.get("reason", ""), filed_on)
+    except archive.ArchiveError as e:
+        flash(str(e), "error")
+    else:
+        flash(f"Jahr {year} abgeschlossen. Buchungen dieses Jahres sind jetzt gegen Änderungen gesperrt.", "ok")
+        for hint in hints:
+            flash(hint, "warn")
+    return redirect(url_for("web.year_list"))
+
+
+@bp.post("/jahre/oeffnen")
+@auth.login_required
+def year_unlock():
+    year = request.form.get("year", "")
+    try:
+        yearlock.unlock_year(get_db(), year, request.form.get("reason", ""))
+    except archive.ArchiveError as e:
+        flash(str(e), "error")
+    else:
+        flash(f"Jahr {year} wieder geöffnet. Nach der Korrektur wieder abschließen.", "warn")
+    return redirect(url_for("web.year_list"))
 
 
 # ── Backups ───────────────────────────────────────────────────────────────
