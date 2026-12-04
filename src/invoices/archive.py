@@ -457,9 +457,19 @@ def issue_invoice(
         problem = quotes.invoice_problem(conn, inp.from_quote_id)
         if problem:
             raise ArchiveError(problem)
-        source_quote = conn.execute("SELECT id, number, amount_cents FROM quotes WHERE id = ?",
-                                    (inp.from_quote_id,)).fetchone()
+        source_quote = conn.execute(
+            "SELECT id, number, amount_cents, customer_name, customer_street, customer_city FROM quotes WHERE id = ?",
+            (inp.from_quote_id,)).fetchone()
+        if source_quote["customer_name"].strip() != inp.customer_name.strip():
+            raise ArchiveError(f"Angebot {source_quote['number']} ist an „{source_quote['customer_name']}“ gerichtet, "
+                               f"nicht an „{inp.customer_name}“. Eine Rechnung aus einem Angebot geht an denselben Kunden.")
         link = f"Aus Angebot {source_quote['number']}"
+        quoted_address = (source_quote["customer_street"].strip(), source_quote["customer_city"].strip())
+        invoiced_address = (inp.customer_street.strip(), inp.customer_city.strip())
+        if quoted_address != invoiced_address:
+            # Allowed (e.g. the customer moved), recorded like a differing total.
+            link += (f", Anschrift im Angebot {quote(', '.join(filter(None, quoted_address)))}, "
+                     f"Anschrift der Rechnung {quote(', '.join(filter(None, invoiced_address)))}")
         if source_quote["amount_cents"] != int(inp.amount * 100):
             # A plain fact, no reason required (Steuerberater question 13 in docs/GOBD.md).
             link += (f", Angebotssumme {format_amount(Decimal(source_quote['amount_cents']) / 100)}, "

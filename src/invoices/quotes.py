@@ -317,6 +317,11 @@ def set_status(conn: sqlite3.Connection, quote_id: int, status: str, note: str =
             raise ArchiveError("Angebot nicht gefunden.")
         if row["status"] == status:
             raise ArchiveError(f"Das Angebot ist bereits „{STATUS_NAMES[status]}“.")
+        if row["status"] == "accepted":
+            counting = [inv["number"] for inv in invoices_of(conn, quote_id) if inv["status"] != "cancelled"]
+            if counting:
+                raise ArchiveError(f"Aus dem Angebot ist die Rechnung {', '.join(counting)} entstanden; es bleibt "
+                                   "„Angenommen“, solange diese nicht storniert ist.")
         if row["status"] != "open" and not note:
             raise ArchiveError(f"Das Angebot ist bereits „{STATUS_NAMES[row['status']]}“. Für eine "
                                "Korrektur des Status bitte einen Grund angeben.")
