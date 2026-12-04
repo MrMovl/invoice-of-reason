@@ -325,6 +325,12 @@ def _rows(conn: sqlite3.Connection, table: str, year: str | None) -> list[sqlite
         "quotes": f"substr(issue_date, 1, 4) = :year OR id IN ({QUOTED})",
         "quote_events": f"quote_id IN (SELECT id FROM quotes WHERE substr(issue_date, 1, 4) = :year) "
                         f"OR quote_id IN ({QUOTED})",
+        # The logs of the year only: a year export must not carry other years' data, e.g. the
+        # sender configuration logged in system_events or the external receipts of later years.
+        "external_receipts": "substr(received_on, 1, 4) = :year",
+        "locked_years": "year = :year",
+        "control_runs": "substr(at, 1, 4) = :year",
+        "system_events": "substr(at, 1, 4) = :year",
     }.get(table) if year else None
     order = "id" if any(c["name"] == "id" for c in conn.execute(f'PRAGMA table_info("{table}")')) else "rowid"
     sql = f'SELECT * FROM "{table}"' + (f" WHERE {where}" if where else "") + f" ORDER BY {order}"
@@ -545,8 +551,12 @@ Auswahl bei Export eines Jahres
 Rechnungen nach Rechnungsdatum (issue_date), Angebote nach Angebotsdatum (issue_date) und dazu
 jedes ältere Angebot, aus dem eine exportierte Rechnung entstand (from_quote_id); Belege nach Buchungsdatum: Zahlungsdatum
 (paid_date), sonst Belegdatum (expense_date), sonst Tag des Hochladens. Die Änderungsprotokolle
-enthalten alle Einträge zu den exportierten Rechnungen, Angeboten und Belegen. System- und Kontrollprotokoll
-sind immer vollständig.
+enthalten alle Einträge zu den exportierten Rechnungen, Angeboten und Belegen. Außerhalb erfasste
+Umsätze nach Datum des Zahlungseingangs (received_on), die Jahressperre nach Jahr (year), System-
+und Kontrollprotokoll nach dem Jahr ihres Zeitpunkts (at, UTC). Diese vier Tabellen sind damit im
+Export eines Jahres Ausschnitte ihrer Hash-Kette: Der erste Eintrag verweist auf einen Vorgänger,
+der nicht im Export liegt, die Kette lässt sich innerhalb des Ausschnitts nachrechnen. Ein Export
+aller Jahre enthält sie vollständig.
 
 Statuswerte
 -----------
