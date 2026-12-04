@@ -247,6 +247,7 @@ class InvoiceInput:
     items: tuple[LineItem, ...]
     number_reason: str = ""  # why a number outside the running sequence is used on purpose
     limit_reason: str = ""  # why a § 19 invoice is issued although the turnover limit check objects
+    from_quote_id: int | None = None  # the accepted quote this invoice is created from
 
     @property
     def amount(self) -> Decimal:
@@ -399,7 +400,17 @@ def parse_invoice_form(form) -> InvoiceInput:
         items=parse_items(form),
         number_reason=_number_reason(form),
         limit_reason=_limit_reason(form),
+        from_quote_id=_from_quote_id(form),
     )
+
+
+def _from_quote_id(form) -> int | None:
+    raw = (form.get("from_quote") or "").strip()
+    if not raw:
+        return None
+    if not raw.isdigit():
+        raise ArchiveError("Unbekanntes Angebot.")
+    return int(raw)
 
 
 def _limit_reason(form) -> str:
@@ -439,6 +450,21 @@ def issue_invoice(
             raise ArchiveError(f"{limit} Um die Rechnung trotzdem zu erstellen, „Trotz Umsatzgrenze erstellen“ "
                                "ankreuzen und einen Grund angeben.")
         details.append(f"Umsatzgrenze § 19 UStG: {limit} Grund: {quote(inp.limit_reason)}")
+    source_quote = None
+    if inp.from_quote_id is not None:
+        from . import quotes
+
+        problem = quotes.invoice_problem(conn, inp.from_quote_id)
+        if problem:
+            raise ArchiveError(problem)
+        source_quote = conn.execute("SELECT id, number, amount_cents FROM quotes WHERE id = ?",
+                                    (inp.from_quote_id,)).fetchone()
+        link = f"Aus Angebot {source_quote['number']}"
+        if source_quote["amount_cents"] != int(inp.amount * 100):
+            # A plain fact, no reason required (Steuerberater question 13 in docs/GOBD.md).
+            link += (f", Angebotssumme {format_amount(Decimal(source_quote['amount_cents']) / 100)}, "
+                     f"Rechnungssumme {format_amount(inp.amount)}")
+        details.insert(0, link)
     detail = "; ".join(details)
     data = inp.to_invoice_data()
     pdf = render_invoice(data, sender)
@@ -473,8 +499,11 @@ def issue_invoice(
             "amount_cents": int(data.amount * 100),
             "payload_json": json.dumps(payload, ensure_ascii=False, sort_keys=True),
             "retain_until": retain_until(data.issue_date, retention_years).isoformat(),
+            **({"from_quote_id": source_quote["id"]} if source_quote else {}),
         },
         detail=detail,
+        before_commit=(lambda invoice_id: db.add_quote_event(
+            conn, source_quote["id"], "invoiced", f"Rechnung {number}")) if source_quote else None,
     )
 
 
@@ -554,8 +583,7 @@ def set_status(conn: sqlite3.Connection, invoice_id: int, status: str,
     new_paid = paid_date.isoformat() if status == "paid" else None
     new_method = payment_method if status == "paid" else ""
     with conn:
-        row = conn.execute("SELECT number, kind, status, paid_date, payment_method FROM invoices WHERE id = ?",
-                           (invoice_id,)).fetchone()
+        row = conn.execute("SELECT * FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
         if row is None:
             raise ArchiveError("Rechnung nicht gefunden.")
         if row["kind"] == CANCELLATION:
@@ -572,6 +600,15 @@ def set_status(conn: sqlite3.Connection, invoice_id: int, status: str,
                 # Cancelling would clear paid_date and erase a real receipt from the cash overview and
                 # the § 19 turnover monitor, even for a past year. A receipt is undone by a refund.
                 raise ArchiveError(PAID_CANCEL_MESSAGE)
+            quote_id = row["from_quote_id"] if "from_quote_id" in row.keys() else None
+            if quote_id is not None and row["status"] == "cancelled" and status != "cancelled":
+                # Reopening would leave two counting invoices for one quote (quotes.invoice_problem).
+                other = conn.execute(
+                    "SELECT number FROM invoices WHERE from_quote_id = ? AND id != ? AND status != 'cancelled'",
+                    (quote_id, invoice_id)).fetchone()
+                if other:
+                    raise ArchiveError(f"Aus demselben Angebot ist bereits die Rechnung {other['number']} "
+                                       "entstanden; diese Rechnung bleibt storniert.")
         conn.execute("UPDATE invoices SET status = ?, paid_date = ?, payment_method = ?, updated_at = ? "
                      "WHERE id = ?", (status, new_paid, new_method, db.now_iso(), invoice_id))
         label = "Erstattung" if row["kind"] == CANCELLATION else "Status"

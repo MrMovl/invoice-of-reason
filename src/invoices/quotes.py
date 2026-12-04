@@ -342,6 +342,66 @@ def set_notes(conn: sqlite3.Connection, quote_id: int, notes: str) -> None:
         db.add_quote_event(conn, quote_id, "notes", f"Notiz: {quoted(row['notes'])} → {quoted(notes)}")
 
 
+# ── Turning an accepted quote into an invoice (issue #24 part B) ──────────
+#
+# The invoice is issued through the normal invoice form and archive.issue_invoice, with all its
+# checks (own invoice number, number sequence, § 19 turnover limit). Only the link is new:
+# invoices.from_quote_id, logged in both histories. A quote can lead to a new invoice again only
+# when every earlier invoice from it is cancelled (e.g. by a Stornorechnung after a mistake), so
+# one accepted quote never has two invoices that both count.
+
+
+def invoices_of(conn: sqlite3.Connection, quote_id: int) -> list:
+    """The invoices created from a quote, oldest first. Empty before the migration."""
+    if "from_quote_id" not in db._columns(conn, "invoices"):
+        return []
+    return conn.execute(
+        "SELECT id, number, issue_date, amount_cents, status FROM invoices WHERE from_quote_id = ? ORDER BY id",
+        (quote_id,)).fetchall()
+
+
+def invoice_problem(conn: sqlite3.Connection, quote_id: int) -> str | None:
+    """Why no invoice may be created from this quote now, or None."""
+    row = conn.execute("SELECT number, status FROM quotes WHERE id = ?", (quote_id,)).fetchone()
+    if row is None:
+        return "Angebot nicht gefunden."
+    if row["status"] != "accepted":
+        return (f"Angebot {row['number']} ist „{STATUS_NAMES[row['status']]}“; nur ein angenommenes "
+                "Angebot kann in eine Rechnung übernommen werden.")
+    active = [inv["number"] for inv in invoices_of(conn, quote_id) if inv["status"] != "cancelled"]
+    if active:
+        return (f"Aus Angebot {row['number']} ist bereits die Rechnung {', '.join(active)} entstanden. "
+                "Eine weitere Rechnung ist erst möglich, wenn diese storniert ist.")
+    return None
+
+
+SERVICE_DATE_RE = re.compile(r"^(\d{2})\.(\d{2})\.(\d{4})(?: bis (\d{2})\.(\d{2})\.(\d{4}))?$")
+
+
+def service_period(service_date: str) -> tuple[date | None, date | None]:
+    """The printed service date ("16.09.2026" or "16.09.2026 bis 30.09.2026") as dates, for
+    prefilling the invoice form. (None, None) if the text has another form."""
+    m = SERVICE_DATE_RE.match(service_date.strip())
+    if not m:
+        return None, None
+    try:
+        start = date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+        end = date(int(m.group(6)), int(m.group(5)), int(m.group(4))) if m.group(4) else None
+    except ValueError:
+        return None, None
+    return start, end
+
+
+def items(row) -> list[dict]:
+    """The positions of a quote from payload_json, with amount_cents for display."""
+    payload = json.loads(row["payload_json"] or "{}")
+    result = []
+    for item in payload.get("quote", {}).get("items") or []:
+        if isinstance(item, dict):
+            result.append({**item, "amount_cents": int(Decimal(str(item.get("amount", "0"))) * 100)})
+    return result
+
+
 # ── Integrity ──────────────────────────────────────────────────────────────
 
 
