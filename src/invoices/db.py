@@ -455,7 +455,7 @@ MIGRATIONS: list[tuple[str, str | Callable[[sqlite3.Connection], None]]] = [
         # changes. A year is locked while its newest row says 'lock'; unlocking and locking again
         # are further rows, each with a reason. The triggers refuse what yearlock.py refuses first
         # with a readable message: a change of the figures of a locked year (receipts and refunds by
-        # payment date, expenses by booking date, § 13b purchases by their date) and new documents
+        # payment date, expenses by booking date, § 13b purchases by the quarter of their date) and new documents
         # dated into it. Written out literally, so that this applied entry never changes.
         """
         CREATE TABLE locked_years (
@@ -529,7 +529,8 @@ MIGRATIONS: list[tuple[str, str | Callable[[sqlite3.Connection], None]]] = [
         BEFORE UPDATE OF expense_date, paid_date, amount_cents, status, reverse_charge ON expenses
         WHEN ((OLD.reverse_charge = '13b' AND OLD.status != 'void')
                 IS NOT (NEW.reverse_charge = '13b' AND NEW.status != 'void')
-              OR substr(COALESCE(OLD.expense_date, OLD.paid_date, substr(OLD.created_at, 1, 10)), 1, 4) IS NOT substr(COALESCE(NEW.expense_date, NEW.paid_date, substr(NEW.created_at, 1, 10)), 1, 4)
+              OR (substr(COALESCE(OLD.expense_date, OLD.paid_date, substr(OLD.created_at, 1, 10)), 1, 4) || '-Q' || ((CAST(substr(COALESCE(OLD.expense_date, OLD.paid_date, substr(OLD.created_at, 1, 10)), 6, 2) AS INTEGER) + 2) / 3))
+                 IS NOT (substr(COALESCE(NEW.expense_date, NEW.paid_date, substr(NEW.created_at, 1, 10)), 1, 4) || '-Q' || ((CAST(substr(COALESCE(NEW.expense_date, NEW.paid_date, substr(NEW.created_at, 1, 10)), 6, 2) AS INTEGER) + 2) / 3))
               OR OLD.amount_cents IS NOT NEW.amount_cents)
             AND ((OLD.reverse_charge = '13b' AND OLD.status != 'void' AND (SELECT action FROM locked_years WHERE year = substr(COALESCE(OLD.expense_date, OLD.paid_date, substr(OLD.created_at, 1, 10)), 1, 4) ORDER BY id DESC LIMIT 1) = 'lock')
               OR (NEW.reverse_charge = '13b' AND NEW.status != 'void' AND (SELECT action FROM locked_years WHERE year = substr(COALESCE(NEW.expense_date, NEW.paid_date, substr(NEW.created_at, 1, 10)), 1, 4) ORDER BY id DESC LIMIT 1) = 'lock'))
