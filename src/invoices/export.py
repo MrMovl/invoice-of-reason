@@ -18,7 +18,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import archive, backup, chain, db, expenses, system
+from . import archive, backup, chain, db, euer, expenses, system
 from .config import ConfigError, Settings, load_sender
 
 EXPORT_RE = re.compile(r"^gobd-export-(\d{4}|alle)-\d{8}-\d{6}\.zip$")
@@ -40,6 +40,23 @@ TABLES = {
     "quote_events": "Änderungsprotokoll der Angebote",
     "locked_years": "Jahressperre (EÜR abgegeben): Sperren eines Jahres nach Abgabe der EÜR und Wiederöffnen, mit Grund. "
                     "Ein Jahr ist gesperrt, solange sein letzter Eintrag lock ist",
+}
+# Derived analyses, computed at export time and not stored in the database (docs/GOBD.md item 13).
+EUER_TABLES = {
+    "euer_zeilen": "Auswertung: Einnahmen und Ausgaben je Jahr nach den Zeilen der Anlage EÜR (Zufluss-/Abflussprinzip, "
+                   "wie die Übersicht im Programm); Zeilennummern und -texte aus dem amtlichen Vordruck des Jahres",
+    "euer_belege": "Auswertung: Zuordnung jedes Belegs, der in einem Jahr zählt, zu seiner Zeile der Anlage EÜR, mit dem "
+                   "Betrag, der zählt; die Summe je Jahr und Zeile ergibt euer_zeilen",
+}
+EUER_COLUMNS = {
+    "euer_zeilen": [("id", "int"), ("year", "alnum"), ("form_year", "alnum"), ("line", "int"), ("line_key", "alnum"),
+                    ("line_text", "alnum"), ("side", "alnum"), ("amount_cents", "int"), ("amount_eur", "money"),
+                    ("documents", "int"), ("unassigned_documents", "int"), ("mapping_version", "alnum"),
+                    ("form_source", "alnum")],
+    "euer_belege": [("id", "int"), ("year", "alnum"), ("line", "int"), ("line_key", "alnum"), ("source", "alnum"),
+                    ("document_id", "int"), ("label", "alnum"), ("category", "alnum"), ("payment_date", "date"),
+                    ("document_amount_cents", "int"), ("amount_cents", "int"), ("amount_eur", "money"),
+                    ("unassigned", "int")],
 }
 # Per table, (column, referenced table) for each link; the DTD allows several ForeignKey elements.
 FOREIGN_KEYS = {"events": [("invoice_id", "invoices")], "expense_events": [("expense_id", "expenses")],
@@ -116,6 +133,41 @@ TABLE_DESCRIPTIONS = {
     "locked_years": {
         "action": "lock = Jahr abgeschlossen (Buchungen gesperrt), unlock = wieder geöffnet",
     },
+    "euer_zeilen": {
+        "id": "Laufende Nummer der Zeile in dieser Auswertung (nicht gespeichert, bei jedem Export neu vergeben)",
+        "year": "Steuerjahr (Kalenderjahr, JJJJ)",
+        "form_year": "Jahr des Vordrucks Anlage EÜR, nach dem die Zeilen benannt sind; leer = für dieses Jahr ist kein "
+                     "Vordruck im Programm hinterlegt, dann gibt es keine Zeilennummer",
+        "line": "Zeile auf dem Vordruck Anlage EÜR des Jahres; leer ohne hinterlegten Vordruck",
+        "line_key": "Kennung der Zeile im Programm, über die Jahre gleich (euer_zeilen.toml)",
+        "line_text": "Text der Zeile wie auf dem Vordruck (ohne Vordruck: Bezeichnung im Programm)",
+        "side": "income = Betriebseinnahmen, expense = Betriebsausgaben",
+        "amount_cents": "Summe der Zeile in Cent; Erstattungen (bezahlte Stornorechnungen) mindern die Einnahmen, "
+                        "gemischte Ausgaben zählen mit dem betrieblichen Anteil",
+        "amount_eur": "Summe der Zeile in Euro (aus amount_cents abgeleitet)",
+        "documents": "Zahl der Belege (Rechnungen, Stornorechnungen, Eingangsbelege) in der Zeile",
+        "unassigned_documents": "Davon Eingangsbelege, deren Kategorie keiner Zeile zugeordnet ist und die deshalb in "
+                                "den übrigen unbeschränkt abziehbaren Betriebsausgaben stehen",
+        "mapping_version": "Version der Zuordnung von Kategorien zu Zeilen (euer_zeilen.toml)",
+        "form_source": "Amtliche Quelle der Zeilennummern und -texte",
+    },
+    "euer_belege": {
+        "id": "Laufende Nummer der Zuordnung in dieser Auswertung (nicht gespeichert, bei jedem Export neu vergeben)",
+        "year": "Steuerjahr (Kalenderjahr, JJJJ), in dem der Beleg zählt",
+        "line": "Zeile auf dem Vordruck Anlage EÜR des Jahres; leer ohne hinterlegten Vordruck",
+        "line_key": "Kennung der Zeile im Programm (euer_zeilen.line_key)",
+        "source": "Tabelle des Belegs: invoices = Rechnung oder Stornorechnung, expenses = Eingangsbeleg",
+        "document_id": "Verweis auf invoices.id bzw. expenses.id, je nach source",
+        "label": "Rechnungsnummer bzw. Lieferant und Rechnungsnummer",
+        "category": "Kategorie des Eingangsbelegs (leer bei Rechnungen)",
+        "payment_date": "Datum, nach dem der Beleg im Jahr zählt: Zahlungsdatum; bei Eingangsbelegen ohne "
+                        "Zahlungsdatum das Belegdatum, sonst der Tag des Hochladens",
+        "document_amount_cents": "Betrag auf dem Beleg in Cent (amount_cents des Datensatzes)",
+        "amount_cents": "Betrag in Cent, der in der Zeile zählt: bei Ausgaben der betriebliche Anteil, bei "
+                        "Stornorechnungen die Erstattung (negativ)",
+        "amount_eur": "Betrag in Euro (aus amount_cents abgeleitet)",
+        "unassigned": "1 = Kategorie keiner Zeile zugeordnet, deshalb in den übrigen Betriebsausgaben; 0 = zugeordnet",
+    },
     "quotes": {
         "number": "Angebotsnummer (eigener Nummernkreis A-JJJJ-NNN)",
         "issue_date": "Angebotsdatum",
@@ -183,6 +235,7 @@ def _create_export(settings: Settings, year: str | None) -> Path:
         # Hand over nothing whose log history is broken: the export must match the records.
         chain_problems = chain.verify_chains(conn)
         tables = [(name, _columns(conn, name), _rows(conn, name, year)) for name in _table_names(conn)]
+        tables += euer_tables(conn, year)
         conn.rollback()
     finally:
         conn.close()
@@ -265,6 +318,39 @@ def _rows(conn: sqlite3.Connection, table: str, year: str | None) -> list[sqlite
     return conn.execute(sql, {"year": year}).fetchall()
 
 
+def _euer_years(conn: sqlite3.Connection) -> list[str]:
+    """Years in which a receipt, refund or expense counts."""
+    rows = conn.execute(
+        "SELECT substr(paid_date, 1, 4) FROM invoices WHERE paid_date IS NOT NULL UNION "
+        f"SELECT substr({expenses.booking_date_sql()}, 1, 4) FROM expenses WHERE status = 'paid' ORDER BY 1")
+    return [r[0] for r in rows if r[0] and YEAR_RE.match(r[0])]
+
+
+def euer_tables(conn: sqlite3.Connection, year: str | None) -> list[tuple[str, list, list[dict]]]:
+    """The Anlage-EÜR analysis of the exported year, or of every year, as two derived tables."""
+    lines, documents = [], []
+    for y in [year] if year else _euer_years(conn):
+        result = euer.year_lines(conn, y)
+        if result.problems:
+            raise ExportError(f"Anlage EÜR {y} stimmt nicht mit der Übersicht überein: " + "; ".join(result.problems))
+        for line in result.lines:
+            fl = line.line
+            lines.append({"year": y, "form_year": y if result.form else "", "line": fl.number, "line_key": fl.key,
+                          "line_text": fl.text, "side": fl.side, "amount_cents": line.cents,
+                          "documents": line.count, "unassigned_documents": line.fallback_count,
+                          "mapping_version": result.mapping_version,
+                          "form_source": f"{result.form['source']}, {result.form['url']}" if result.form else ""})
+            documents += [{"year": y, "line": fl.number, "line_key": fl.key, "source": d.source, "document_id": d.id,
+                           "label": d.label, "category": d.category, "payment_date": d.day,
+                           "document_amount_cents": d.paid_cents, "amount_cents": d.cents,
+                           "unassigned": int(d.fallback)} for d in line.documents]
+    for rows in (lines, documents):
+        for number, row in enumerate(rows, 1):
+            row["id"] = number
+    return [(name, [(col, kind, col == "id") for col, kind in EUER_COLUMNS[name]], rows)
+            for name, rows in (("euer_zeilen", lines), ("euer_belege", documents))]
+
+
 def _value(row: sqlite3.Row, name: str, kind: str) -> str:
     if kind == "money":
         cents = row[next(k for k, v in MONEY_COLUMNS.items() if v == name)]
@@ -322,7 +408,7 @@ def index_xml(settings: Settings, year: str | None, tables: list[tuple[str, list
         table = ET.SubElement(media, "Table")
         ET.SubElement(table, "URL").text = f"{name}.csv"
         ET.SubElement(table, "Name").text = name
-        ET.SubElement(table, "Description").text = TABLES.get(name, "")
+        ET.SubElement(table, "Description").text = TABLES.get(name) or EUER_TABLES.get(name, "")
         ET.SubElement(table, "UTF8")
         ET.SubElement(table, "DecimalSymbol").text = ","
         ET.SubElement(table, "DigitGroupingSymbol").text = "."
@@ -381,7 +467,9 @@ control_runs.csv      Kontrollprotokoll (Integritätsprüfungen, Backups, Wieder
                       Exporte)
 quotes.csv            Angebote (keine Buchungsbelege)
 quote_events.csv      Änderungsprotokoll der Angebote
-archive/              Die archivierten Rechnungs-PDFs, Pfad wie in invoices.pdf_path, und unter
+euer_zeilen.csv       Auswertung: Einnahmen und Ausgaben je Jahr nach den Zeilen der Anlage EÜR
+euer_belege.csv       Auswertung: Zuordnung jedes zählenden Belegs zu seiner Zeile der Anlage EÜR
+archive/             Die archivierten Rechnungs-PDFs, Pfad wie in invoices.pdf_path, und unter
                       archive/angebote/ die Angebots-PDFs, Pfad wie in quotes.pdf_path
 expenses/             Die hochgeladenen Belege im Originalformat, Pfad wie in expenses.doc_path
 
@@ -496,6 +584,20 @@ die Einnahmen im Jahr der Auszahlung (paid_date). Für die Umsatzgrenzen des § 
 die Zahlungseingänge der Ausgangsrechnungen.
 
 Angebote (quotes) sind keine Buchungsbelege und gehen in keine Summe ein.
+
+Anlage EÜR (euer_zeilen, euer_belege)
+-------------------------------------
+Beide Tabellen werden beim Export aus den Buchungen berechnet und sind nicht gespeichert. Sie
+zeigen den Weg vom Beleg zur Zeile der Anlage EÜR: Einnahmen sind die Zahlungseingänge der
+Ausgangsrechnungen, gemindert um bezahlte Erstattungen (Stornorechnungen), Ausgaben die bezahlten,
+nicht verworfenen Eingangsbelege ohne Anlagegüter mit ihrem betrieblichen Anteil, jeweils im Jahr
+der Zahlung. Die Zeile einer Ausgabe folgt aus ihrer Kategorie nach der Zuordnung in der Version
+mapping_version; eine Kategorie ohne Zuordnung steht in den übrigen unbeschränkt abziehbaren
+Betriebsausgaben und ist mit unassigned = 1 gekennzeichnet. Zeilennummern stammen aus dem amtlichen
+Vordruck des Jahres (form_source); ist für ein Jahr keiner hinterlegt, bleiben form_year und line
+leer. Anlagegüter (AfA), Umsätze außerhalb des Programms und die Bemessungsgrundlage nach § 13b
+UStG sind in keiner Zeile enthalten. Die Summen je Jahr stimmen mit den Einnahmen und Ausgaben der
+Übersicht im Programm überein; sonst wird kein Export erstellt.
 
 Rechnungen, Angebote, Belege und Protokolleinträge können im Programm nicht gelöscht werden; die
 identitätsbildenden Felder sind unveränderlich.

@@ -19,6 +19,7 @@ successful or not, is recorded in the control log (`control_runs.kind = export`)
 | File | |
 |------|---|
 | `invoices.csv`, `events.csv`, `expenses.csv`, `expense_events.csv`, `external_receipts.csv`, `quotes.csv`, `quote_events.csv`, `system_events.csv`, `control_runs.csv`, `locked_years.csv` (all years, also in a year export) | One CSV per table. Any table a later migration adds is exported too. |
+| `euer_zeilen.csv`, `euer_belege.csv` | Derived analysis, computed at export time (docs/GOBD.md item 13): per year the sums by line of the Anlage EÜR, and each counting document with its line and the amount that counts. A year export covers that year, a full export every year with a receipt or expense. The export is refused if the lines do not reconcile with the overview. Own running `id` as primary key; `document_id` points to `invoices.id` or `expenses.id` depending on `source`, so no `<ForeignKey>` is declared. |
 | `index.xml` | GDPdU "Beschreibungsstandard", `<!DOCTYPE DataSet SYSTEM "gdpdu-01-03-2019.dtd">` |
 | `gdpdu-01-03-2019.dtd` | The DTD, which the standard requires next to `index.xml` |
 | `archive/<pdf_path>` | Archived invoice PDFs, and the quote PDFs below `archive/angebote/` |

@@ -158,3 +158,19 @@ def test_year_page_shows_lines_and_drill_down(app, logged_in, env):
     assert logged_in.get("/jahre/2025/euer/unbekannt").status_code == 404
     assert logged_in.get("/jahre/abc/euer").status_code == 404
 
+
+def test_export_contains_the_lines(store):
+    s, conn = store
+    issue(s, conn, "2025-001", "300,00", "2025-02-01", paid_on="2025-02-20")
+    expense(s, conn, b"a", "12,00", "2025-02-03", category="Werkzeug")
+    path = export.create_export(s, "2025")
+    with zipfile.ZipFile(path) as zf:
+        index = zf.read("index.xml").decode()
+        lines = list(csv.DictReader(io.StringIO(zf.read("euer_zeilen.csv").decode()), delimiter=";"))
+        docs = list(csv.DictReader(io.StringIO(zf.read("euer_belege.csv").decode()), delimiter=";"))
+    assert "euer_zeilen.csv" in index and "euer_belege.csv" in index
+    assert [(r["year"], r["line"], r["amount_cents"], r["documents"]) for r in lines] == [
+        ("2025", "12", "30000", "1"), ("2025", "60", "1200", "1")]
+    assert lines[1]["unassigned_documents"] == "1"
+    assert {(r["source"], r["line"], r["amount_cents"], r["unassigned"]) for r in docs} == {
+        ("invoices", "12", "30000", "0"), ("expenses", "60", "1200", "1")}
