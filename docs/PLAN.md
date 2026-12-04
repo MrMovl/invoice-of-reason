@@ -119,6 +119,24 @@ source and note on the "Extern" page; corrections are counter-entries with a man
 count in `turnover.status` for the current and previous year and can be the crossing receipt. They
 are deliberately **not** part of `cash_summary`: the records of those activities live elsewhere.
 
+## Year lock
+
+GOBD.md item 12. Once the EÜR of a year is filed, the owner locks the year on the "Jahre" page or
+with `invoices lock-year`, with a reason and optionally the filing date. `locked_years` is an
+append-only, hash-chained table: a year is locked while its newest row is `lock`; unlock and
+relock are further rows with a reason, also logged as `year_locked`/`year_unlocked` in
+`system_events`. A reopened year is flagged on every page until it is locked again.
+
+The rule is "the figures of a locked year do not change": receipts and refunds count by payment
+date, expenses by booking date (`expenses.booking_date_sql`), § 13b purchases by their own date.
+`yearlock.py` refuses with a German message, triggers from migration 12 refuse the same at the
+database level: new invoices or Stornorechnungen dated in the year, payment changes with an old or
+new payment date in it, booking-field changes of an expense counting in it (void and unvoid
+included), § 13b changes there, new paid expenses and external receipts dated in it. Notes stay
+editable. Open items count nowhere, so a late payment in an open year and a Stornorechnung dated
+today for an invoice of a locked year go through. An upload whose document date falls in a locked
+year is archived as `open`. The cases are listed in 2-anwender 2.13.
+
 ## Cancellation documents
 
 - Cancelling an invoice that was never sent (only while unpaid) stays a status change with a reason.
@@ -244,6 +262,7 @@ Done:
 - § 19 UStG: turnover limit monitor with receipts recorded outside the tool.
 - Quotes (Angebote): form, own number range with gap analysis, archived PDF, status with
   log, list and detail pages, and turning an accepted quote into an invoice (linked both ways).
+- Year lock after the EÜR is filed: "Jahre" page and CLI, reason required each way, triggers.
 
 Later (not built), see docs/GOBD.md for the full list:
 - Off-site backup target (decide: see BACKUP.md options).

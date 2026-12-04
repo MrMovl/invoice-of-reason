@@ -197,7 +197,8 @@ eintragen, dann „Geprüft, speichern“. „Speichern und nächster“ führt 
 **Frist (Rz. 47):** Ein Beleg, der mehr als 10 Tage nach dem Hochladen noch ungeprüft ist, wird in
 der Liste und auf der Detailseite als „über 10 Tage ungeprüft“ markiert.
 
-**Korrektur:** Buchungsdaten bleiben korrigierbar. Jede Änderung wird mit Feld, altem und neuem
+**Korrektur:** Buchungsdaten bleiben korrigierbar, außer bei Belegen, die in einem abgeschlossenen
+Jahr zählen (2.13); die Notiz bleibt immer änderbar. Jede Änderung wird mit Feld, altem und neuem
 Wert im Verlauf protokolliert; die Belegdatei selbst ist unveränderbar.
 
 ## 2.7 Fehl-Upload (Verwerfen)
@@ -229,7 +230,7 @@ Die üblichen Fälle:
 | Eigene Ausgangsrechnung als Beleg | Ist sie im Programm archiviert, lehnt das Hochladen sie ab (2.5). Sonst (z. B. eine abweichende Datei) verwerfen, Grund „eigene Rechnung Nr. …“. |
 | Privater Beleg, nichts betrieblich | Verwerfen, Grund „privat“. Wurde er vom Geschäftskonto bezahlt, bleiben die Zahlungsdaten stehen. Ist er nur teilweise betrieblich, nicht verwerfen, sondern den betrieblichen Anteil eintragen (2.6). |
 | Falsche Datei, Duplikat | Verwerfen, Grund nennt den richtigen Beleg („doppelt, siehe Beleg …“). Den richtigen Beleg hochladen bzw. behalten. |
-| Beleg aus einem früheren Jahr | Kein Fehl-Upload: Ein echter Beleg wird nicht verworfen, sondern mit seinem Rechnungs- und Zahlungsdatum erfasst; er zählt dann im Jahr der Zahlung. Ist die EÜR dieses Jahres schon abgegeben, ist das eine Frage an die Steuerberatung (Berichtigung). Verwerfen nur, wenn der Beleg schon erfasst ist (Duplikat). |
+| Beleg aus einem früheren Jahr | Kein Fehl-Upload: Ein echter Beleg wird nicht verworfen, sondern mit seinem Rechnungs- und Zahlungsdatum erfasst; er zählt dann im Jahr der Zahlung. Liegt die Zahlung in einem abgeschlossenen Jahr (2.13), lehnt das Programm die Buchung dort ab; der Beleg bleibt archiviert und offen. Ob die EÜR jenes Jahres berichtigt wird, klärt die Steuerberatung; nur dann wird das Jahr mit Grund wieder geöffnet. Verwerfen nur, wenn der Beleg schon erfasst ist (Duplikat). |
 | Beleg mit personenbezogenen Daten Dritter | Verwerfen ändert nichts an der Aufbewahrung: die Datei bleibt archiviert. Ob ein Löschverlangen die Aufbewahrungspflicht (§ 147 AO) überwiegt, ist offen und eine Frage an die Steuerberatung; das Programm löscht nichts. |
 
 ## 2.8 Auswertungen und Suche
@@ -352,3 +353,56 @@ von den Rechnungsnummern.
 
 **Aufbewahrung:** wie alle Datensätze mindestens bis zum 31.12. des Angebotsjahres plus der
 eingestellten Jahre (Teil 3.6).
+
+## 2.13 Jahresabschluss (Jahr sperren)
+
+**Wann:** Sobald die Einnahmen-Überschuss-Rechnung eines Jahres beim Finanzamt abgegeben ist.
+Vorher die Zahlen des Jahres mit der EÜR abstimmen (Teil 5.2) und die noch ungeprüften Belege des
+Jahres prüfen; beim Abschließen weist das Programm auf ungeprüfte Belege hin, die mit ihren
+erkannten Werten in das Jahr zählen.
+
+**Wie:** Seite „Jahre“: Für jedes abgelaufene Jahr „Abschließen“ mit Pflichtgrund (z. B. „EÜR 2025
+abgegeben“) und optional dem Abgabedatum. Auf der Kommandozeile:
+`invoices lock-year 2025 --reason "EÜR 2025 abgegeben" --filed-on 2026-05-20`; `invoices years`
+zeigt den Stand. Das laufende Jahr lässt sich erst nach seinem Ende abschließen. Die Seite zeigt je
+Jahr den Stand mit Einnahmen, Ausgaben und Überschuss und darunter das Protokoll aller Schritte;
+die Übersicht im Archiv und die Ausgabenliste kennzeichnen ein abgeschlossenes Jahr.
+
+**Was ein abgeschlossenes Jahr ablehnt** (Meldung „Das Jahr … ist abgeschlossen“; dieselben Regeln
+sichert die Datenbank mit Triggern, Teil 3.3 Nr. 8):
+
+- eine neue Rechnung, Stornorechnung oder importierte Rechnung mit Rechnungsdatum im Jahr,
+- Zahlungsstatus, Zahlungsdatum oder Zahlungsart einer Rechnung oder Erstattung ändern, wenn das
+  alte oder neue Zahlungsdatum im Jahr liegt (also auch: eine Zahlung neu mit Datum im Jahr
+  erfassen, eine Zahlung im Jahr zurücknehmen),
+- die Buchungsdaten eines Belegs ändern (Lieferant, Rechnungsnummer, Rechnungsdatum, Betrag,
+  Kategorie, Status, Zahlungsdatum, Zahlungsart, § 13b, Anlagegut, betrieblicher Anteil), wenn er
+  vorher oder nachher bezahlt ist und im Jahr gebucht wird (Zahlungsdatum, sonst Rechnungsdatum);
+  Verwerfen und Verwerfen aufheben eingeschlossen,
+- bei einem § 13b-Beleg Betrag, Rechnungsdatum oder Markierung ändern, wenn er nach Rechnungsdatum
+  in die § 13b-Summe des Jahres zählt (auch wenn er noch offen ist),
+- einen externen Umsatz (2.10) mit Datum im Jahr erfassen.
+
+**Was erlaubt bleibt**, weil sich die Zahlen des abgeschlossenen Jahres dadurch nicht ändern:
+
+- Notizen an Rechnungen und Belegen,
+- die späte Zahlung einer offenen Rechnung oder eines offenen Belegs aus dem Jahr mit einem
+  Zahlungsdatum in einem offenen Jahr; sie zählt dann dort (Zuflussprinzip). Bei einem Beleg das
+  Zahlungsdatum angeben, sonst gilt das Rechnungsdatum,
+- eine Stornorechnung mit heutigem Datum für eine Rechnung aus dem Jahr (2.3): Die Zahlung der
+  Rechnung bleibt in ihrem Jahr, die Erstattung zählt, wenn sie gezahlt wird,
+- das Stornieren einer offenen, nie versandten Rechnung aus dem Jahr (ohne Zahlung zählt sie
+  nirgends),
+- das Hochladen eines Belegs mit Rechnungsdatum im Jahr: Er wird immer archiviert, aber als „offen“
+  erfasst (Verlauf: „Belegdatum im abgeschlossenen Jahr …: als offen erfasst“) und zählt erst, wenn
+  die Zahlung eingetragen wird, siehe 2.7 „Beleg aus einem früheren Jahr“,
+- eine Gegenbuchung unter „Extern“ mit Datum in einem offenen Jahr,
+- Angebote; sie sind keine Buchungsbelege.
+
+**Ein abgeschlossenes Jahr korrigieren:** Der Normalfall ist eine Korrektur im laufenden Jahr
+(Stornorechnung, Erstattung, Gegenbuchung, späte Zahlung). Ist das abgeschlossene Jahr selbst
+falsch und wird die EÜR berichtigt, wird es auf der Seite „Jahre“ mit „Wieder öffnen“ und
+Pflichtgrund geöffnet (Kommandozeile: `invoices unlock-year 2025 --reason "…"`). Solange es wieder
+offen ist, zeigt jede Seite einen roten Hinweis mit Datum und Grund. Nach der Korrektur das Jahr
+wieder abschließen, mit Grund (z. B. „Berichtigte EÜR abgegeben“) und neuem Abgabedatum. Jeder
+Schritt steht in `locked_years` (Hash-Kette) und im Systemprotokoll, beide sind im Datenexport.
