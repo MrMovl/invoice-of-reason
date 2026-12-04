@@ -202,6 +202,18 @@ def test_stornorechnung_today_for_a_paid_invoice_of_a_locked_year(store):
     assert chain.verify_chains(conn) == []
 
 
+def test_no_import_of_an_invoice_dated_in_a_locked_year(store):
+    from invoices import invoice_import
+    from tests.test_import import ORIGINAL, VALUES
+
+    s, conn = store
+    lock(conn)
+    inp = invoice_import.parse_import({**VALUES, "number": "2025-001", "issue_date": "2025-09-02",
+                                       "due_date": "2025-09-16"})
+    with pytest.raises(yearlock.YearLockedError, match="Eine Rechnung mit Datum in 2025"):
+        invoice_import.import_invoice(conn, s.archive_dir, ORIGINAL, inp, s.retention_years, [])
+
+
 def test_triggers_refuse_invoices_dated_in_a_locked_year(store):
     s, conn = store
     inv = issue(s, conn)
