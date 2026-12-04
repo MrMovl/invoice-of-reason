@@ -44,8 +44,9 @@ TABLES = {
 # Tables left out on purpose. The login log (GOBD.md item 14) documents access to the program, not
 # a business transaction: it is no Buchungsbeleg and no record of the books, so it is not part of
 # the data access of Rz. 158 ff., and it holds personal data (networks of IP addresses) of the
-# owner and of strangers. It stays in every backup and is shown in the program.
-NOT_EXPORTED = {"login_events"}
+# owner and of strangers. It stays in every backup and is shown in the program. The auditor accounts
+# (GOBD.md item 11) are left out for the same reason, and they hold password hashes.
+NOT_EXPORTED = {"login_events", "auditor_accounts", "auditor_events"}
 # Derived analyses, computed at export time and not stored in the database (docs/GOBD.md item 13).
 EUER_TABLES = {
     "euer_zeilen": "Auswertung: Einnahmen und Ausgaben je Jahr nach den Zeilen der Anlage EÜR (Zufluss-/Abflussprinzip, "
@@ -502,9 +503,10 @@ expenses/             Die hochgeladenen Belege im Originalformat, Pfad wie in ex
 
 Weitere Tabellen, die eine spätere Programmversion anlegt, liegen ebenfalls als CSV bei und sind in
 index.xml beschrieben. Alle Spalten der Datenbank sind enthalten, es wird nichts herausgefiltert.
-Nicht enthalten ist nur das Anmeldeprotokoll (login_events): Es dokumentiert den Zugriff auf das
-Programm, keine Geschäftsvorfälle, und enthält personenbezogene Daten. Es liegt in jeder
-Datensicherung und ist im Programm einsehbar.
+Nicht enthalten sind nur das Anmeldeprotokoll (login_events) und die Prüferzugänge
+(auditor_accounts, auditor_events): Sie dokumentieren den Zugriff auf das Programm, keine
+Geschäftsvorfälle, und enthalten personenbezogene Daten und Passwort-Hashes. Sie liegen in jeder
+Datensicherung; das Anmeldeprotokoll ist im Programm einsehbar.
 
 Format der CSV-Dateien
 ----------------------
