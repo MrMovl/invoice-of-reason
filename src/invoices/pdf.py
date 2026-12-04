@@ -160,6 +160,19 @@ class Cancellation:
         return f"Storno der Rechnung Nr. {self.original_number} vom {format_date(self.original_date)}"
 
 
+@dataclass(frozen=True)
+class Quote:
+    """Turns the invoice layout into an Angebot (quotes.py): validity instead of the payment terms,
+    a closing line instead of the bank details. `InvoiceData.due_date` and `payment_days` are not
+    printed then."""
+
+    valid_until: date
+
+    @property
+    def closing(self) -> str:
+        return f"Dieses Angebot gilt bis zum {format_date(self.valid_until)}."
+
+
 def format_date(d: date) -> str:
     return d.strftime("%d.%m.%Y")
 
@@ -342,21 +355,26 @@ def _items_head(c, cur: float, caption: bool) -> float:
     return cur - 8 * mm
 
 
-def _closing_height(r: Rhythm, note_extra: float, cancellation: bool) -> float:
+def _closing_height(r: Rhythm, note_extra: float, short: bool) -> float:
     """From below the last position to the last line of the closing block (total, § 19 note and
-    bank details or the cancellation note). They always stay together on one page."""
+    bank details, or the one-line note of a cancellation or quote). They always stay together on
+    one page."""
     total_block = 7 * mm + 8 * mm + 9 * mm
-    closing = r.block_head + (5 * mm if cancellation else 15 * mm)
+    closing = r.block_head + (5 * mm if short else 15 * mm)
     return total_block + note_extra + r.after_note + closing
 
 
-def render_invoice(data: InvoiceData, sender: Sender, cancellation: Cancellation | None = None) -> bytes:
-    """Render the invoice, or with `cancellation` its Stornorechnung, and return the PDF bytes."""
+def render_invoice(data: InvoiceData, sender: Sender, cancellation: Cancellation | None = None,
+                   quote: Quote | None = None) -> bytes:
+    """Render the invoice, with `cancellation` its Stornorechnung or with `quote` an Angebot, and
+    return the PDF bytes."""
+    if cancellation and quote:
+        raise ValueError("A document is either a cancellation or a quote.")
     register_fonts()
     r = ROOMY if len(data.items) == 1 else TIGHT
     buf = io.BytesIO()
     c = rl_canvas.Canvas(buf, pagesize=A4, invariant=1)
-    doc_title = "Stornorechnung" if cancellation else "Rechnung"
+    doc_title = "Stornorechnung" if cancellation else "Angebot" if quote else "Rechnung"
     c.setTitle(f"{doc_title} {data.number}")
     c.setAuthor(sender.name)
     c.setSubject(f"{doc_title} {data.number} an {data.customer_name}")
@@ -448,6 +466,13 @@ def render_invoice(data: InvoiceData, sender: Sender, cancellation: Cancellation
             ("Bezieht sich auf",
              f"Rechnung Nr. {cancellation.original_number} vom {format_date(cancellation.original_date)}", False),
         ]
+    elif quote:
+        meta_rows = [
+            ("Angebotsnummer", data.number, True),
+            ("Angebotsdatum", format_date(data.issue_date), False),
+            ("Liefer-/Leistungsdatum", data.service_date, True),
+            ("Angebot gültig bis", format_date(quote.valid_until), False),
+        ]
     else:
         meta_rows = [
             ("Rechnungsnummer", data.number, True),
@@ -468,7 +493,8 @@ def render_invoice(data: InvoiceData, sender: Sender, cancellation: Cancellation
         c.setFont("Poppins-Light", 7.5)
         c.drawString(LM + 3 * mm, cur - 4.5 * mm, label)
         c.setFillColor(TEAL)
-        font = "Poppins-Bold" if label in ("Rechnungsnummer", "Stornorechnungsnummer") else "Poppins"
+        font = "Poppins-Bold" if label in ("Rechnungsnummer", "Stornorechnungsnummer", "Angebotsnummer") \
+            else "Poppins"
         c.setFont(font, 8)
         c.drawString(LM + 70 * mm, cur - 4.5 * mm, value)
         cur -= row_h
@@ -487,7 +513,7 @@ def render_invoice(data: InvoiceData, sender: Sender, cancellation: Cancellation
         "pd", fontName="Lora-Italic", fontSize=8.5, textColor=MGRAY, leading=12.5
     )
     note = cancellation.small_business_note if cancellation else SMALL_BUSINESS_NOTE
-    closing_h = _closing_height(r, note_extra_height(c, note), bool(cancellation))
+    closing_h = _closing_height(r, note_extra_height(c, note), bool(cancellation or quote))
     page, on_page = 1, 0
 
     for item in data.items:
@@ -570,6 +596,16 @@ def render_invoice(data: InvoiceData, sender: Sender, cancellation: Cancellation
             c.drawString(LM, cur, f"Der Betrag von {format_amount(abs(data.amount))} wird erstattet.")
         else:
             c.drawString(LM, cur, f"Die Rechnung Nr. {cancellation.original_number} ist damit gegenstandslos.")
+        cur -= 5 * mm
+    elif quote:
+        # ── GÜLTIGKEIT: nothing is owed yet, so no bank details ──────────
+        c.setFillColor(GOLD)
+        c.setFont("Lora-Italic", 10)
+        c.drawString(LM, cur, "Hinweis")
+        cur -= r.block_head
+        c.setFillColor(TEAL)
+        c.setFont("Poppins", 8)
+        c.drawString(LM, cur, quote.closing)
         cur -= 5 * mm
     else:
         # ── BANKVERBINDUNG ────────────────────────────────────────────────
