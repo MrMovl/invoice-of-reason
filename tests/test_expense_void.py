@@ -6,7 +6,7 @@ from datetime import date
 
 import pytest
 
-from invoices import archive, chain, db, expenses
+from invoices import archive, chain, db, expenses, export
 from invoices.config import load_sender, load_settings
 from tests.conftest import SAMPLE_EXPENSE, invoice_form, make_pdf
 
@@ -244,6 +244,24 @@ def test_voiding_keeps_the_payment_data(store):
     assert (summary["expenses"], summary["private"]) == (0, 0)
     assert expenses.unvoid_expense(conn, exp_id, "Doch betrieblich") == "paid"
     assert expenses.cash_summary(conn, "2026")["expenses"] == 1190
+
+
+def test_a_voided_expense_stays_in_the_export(store):
+    import zipfile
+
+    from tests.test_export import read_csv
+
+    s, conn = store
+    exp_id = upload(s, conn)
+    review(conn, exp_id, paid_date="2026-09-05")
+    expenses.void_expense(conn, exp_id, "Privat")
+    with zipfile.ZipFile(export.create_export(s)) as zf:
+        exp = read_csv(zf, "expenses")[1][0]
+        assert (exp["status"], exp["paid_date"], exp["payment_method"]) == ("void", "2026-09-05", "bank")
+        assert zf.read(f"expenses/{exp['doc_path']}") == PNG
+        assert read_csv(zf, "expense_events")[1][-1]["action"] == "voided"
+        readme = zf.read("README.txt").decode("utf-8")
+        assert "voided = verworfen" in readme and "unvoided = Verwerfen aufgehoben" in readme
 
 
 # ── 4. Findable: its own block on the page, a count in the list ───────────
