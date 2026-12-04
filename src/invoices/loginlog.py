@@ -2,21 +2,25 @@
 the append-only, hash-chained table `login_events`.
 
 Rules (docs/verfahrensdokumentation/3-technik.md, login_events):
-- Writing the log never breaks a login. Every write uses its own short-lived connection and any
-  error goes to stderr (journald) only.
+- Writing the log never breaks or stalls a login. The in-memory lock only guards the buckets and is
+  never held during database access. A write uses its own connection with a busy timeout of
+  BUSY_TIMEOUT_SECONDS; errors go to stderr (journald) only.
+- A row that could not be written is kept in memory and written with the next one (at most
+  MAX_RETRY rows), so a failed write loses nothing unless the program restarts or the database
+  stays unwritable for that long.
 - Never a password, and never a username that is not a known account: a name typed by mistake can
   be a password, and an attacker's input does not belong in a chained table.
 - The IP is stored shortened (IPv4 /24, IPv6 /48). The full IP of a failure stays only in the
   journald line fail2ban reads (auth.log_failed_login), with journald's own retention.
 - Flood cap: noisy events (failures, locked attempts, rejected sessions) from one client are
   collapsed. The first one in a window of WINDOW_SECONDS is written at once, the rest of the window
-  becomes one summary row with a count. Above HOURLY_ROW_CAP noisy rows in the last hour, new ones
-  from all clients share one bucket per event and hour. Rows cannot be updated, so the counter is a
-  second row, written when the window has passed and the next event arrives, on every login or
-  logout, and when the log page is opened. Counts still in memory at a restart are lost; journald
-  has every failure anyway.
+  becomes one summary row with a count. Above HOURLY_ROW_CAP noisy rows in the last hour (counted
+  in memory since the start), new ones from all clients share one bucket per event and hour. Rows
+  cannot be updated, so the counter is a second row, written when the window has passed and the
+  next event arrives, on every login or logout, and when the log page is opened. Counts still in
+  memory at a restart are lost; journald has every failure anyway.
 
-The app runs one gunicorn worker with threads, so the in-memory buckets are shared and locked.
+The app runs one gunicorn worker with threads, so the in-memory state is shared and locked.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ import ipaddress
 import sqlite3
 import sys
 import threading
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -47,7 +52,8 @@ OVERFLOW_WINDOW_SECONDS = 3600
 HOURLY_ROW_CAP = 60
 FAILURE_HINT_THRESHOLD = 10
 USER_AGENT_MAX = 120
-BUSY_TIMEOUT_MS = 2000
+BUSY_TIMEOUT_SECONDS = 2
+MAX_RETRY = 200
 
 UNKNOWN_ACCOUNT = "unbekannter Benutzername"
 SUMMARY = "Sammeleintrag"
@@ -65,6 +71,7 @@ def short_ip(ip: str) -> str:
 
 
 def short_user_agent(user_agent: str) -> str:
+    """Printable characters only (no control or bidi characters), cut to USER_AGENT_MAX."""
     printable = "".join(c for c in user_agent if c.isprintable())
     return printable.strip()[:USER_AGENT_MAX]
 
@@ -89,63 +96,56 @@ class LoginLog:
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self._lock = threading.Lock()
         self._buckets: dict[tuple[str, str], _Bucket] = {}
+        self._noisy_rows: deque[datetime] = deque()  # times of noisy rows written in the last hour
+        self._retry: list[dict] = []  # rows whose write failed, oldest first
 
     def record(self, event: str, *, ip: str, user_agent: str = "", account: str = "", role: str = "",
                detail: str = "") -> None:
-        """Log one event; never raises. `account` must be a known account name or ''."""
+        """Log one event; never raises and never waits longer than the busy timeout. `account`
+        must be a known account name or ''."""
         if event not in EVENT_LABELS:
             raise ValueError(f"unknown login event {event!r}")
         try:
             with self._lock:
-                conn = self._connect()
-                try:
-                    now = self.clock()
-                    if event in COLLAPSED:
-                        self._flush(conn, now, expired_only=True)
-                        self._collapsed(conn, now, event, ip, user_agent, account, role, detail)
-                    else:
-                        self._flush(conn, now, expired_only=False)
-                        self._write(conn, {"at": _iso(now), "event": event, "account": account, "role": role,
-                                           "ip": short_ip(ip), "user_agent": short_user_agent(user_agent),
-                                           "count": 1, "detail": detail})
-                finally:
-                    conn.close()
+                now = self.clock()
+                if event in COLLAPSED:
+                    rows = self._take(now, expired_only=True)
+                    rows += self._collapsed(now, event, ip, user_agent, account, role, detail)
+                else:
+                    rows = self._take(now, expired_only=False)
+                    rows.append({"at": _iso(now), "event": event, "account": account, "role": role,
+                                 "ip": short_ip(ip), "user_agent": short_user_agent(user_agent),
+                                 "count": 1, "detail": detail})
+            self._write(rows)
         except Exception as e:  # noqa: BLE001 - the log must never break a login
-            print(f"login log write failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            _report(e)
 
     def flush(self) -> None:
-        """Write the summary rows of all open buckets, e.g. before the log is shown."""
+        """Write the summary rows of all open buckets and any row kept after a failed write, e.g.
+        before the log is shown."""
         try:
             with self._lock:
-                if not self._buckets:
-                    return
-                conn = self._connect()
-                try:
-                    self._flush(conn, self.clock(), expired_only=False)
-                finally:
-                    conn.close()
+                rows = self._take(self.clock(), expired_only=False)
+            self._write(rows)
         except Exception as e:  # noqa: BLE001
-            print(f"login log write failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            _report(e)
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = db.connect(self.db_path)
-        # A login must not wait long behind a backup holding the write lock.
-        conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
-        return conn
+    # In-memory part, always called with self._lock held, never touches the database.
 
-    def _collapsed(self, conn, now, event, ip, user_agent, account, role, detail) -> None:
+    def _collapsed(self, now, event, ip, user_agent, account, role, detail) -> list[dict]:
         key = (event, ip)
         bucket = self._buckets.get(key) or self._buckets.get((event, "*"))
         if bucket is None:
-            overflow = _noisy_rows_last_hour(conn, now) >= HOURLY_ROW_CAP
+            self._forget_old_rows(now)
+            overflow = len(self._noisy_rows) >= HOURLY_ROW_CAP
             bucket = _Bucket(started=now, ip=short_ip(ip), user_agent=short_user_agent(user_agent), role=role,
                              overflow=overflow)
             self._buckets[(event, "*") if overflow else key] = bucket
             if not overflow:
-                self._write(conn, {"at": _iso(now), "event": event, "account": account, "role": role,
-                                   "ip": bucket.ip, "user_agent": bucket.user_agent, "count": 1,
-                                   "detail": detail or (UNKNOWN_ACCOUNT if not account and event in FAILURES else "")})
-                return
+                self._noisy_rows.append(now)
+                return [{"at": _iso(now), "event": event, "account": account, "role": role, "ip": bucket.ip,
+                         "user_agent": bucket.user_agent, "count": 1,
+                         "detail": detail or (UNKNOWN_ACCOUNT if not account and event in FAILURES else "")}]
         bucket.pending += 1
         bucket.first_at = bucket.first_at or _iso(now)
         bucket.last_at = _iso(now)
@@ -157,8 +157,11 @@ class LoginLog:
             bucket.user_agent = ""
         if role != bucket.role:
             bucket.role = ""
+        return []
 
-    def _flush(self, conn, now: datetime, expired_only: bool) -> None:
+    def _take(self, now: datetime, expired_only: bool) -> list[dict]:
+        """Rows kept after a failed write, then the summary rows of the buckets to close."""
+        rows, self._retry = self._retry, []
         for key, bucket in list(self._buckets.items()):
             window = OVERFLOW_WINDOW_SECONDS if bucket.overflow else WINDOW_SECONDS
             if expired_only and now - bucket.started < timedelta(seconds=window):
@@ -168,26 +171,58 @@ class LoginLog:
                 detail = OVERFLOW if bucket.overflow else SUMMARY
                 if bucket.unknown:
                     detail += f", darunter {UNKNOWN_ACCOUNT}"
-                self._write(conn, {"at": bucket.last_at, "first_at": bucket.first_at, "event": key[0],
-                                   "account": accounts.pop() if len(accounts) == 1 else "", "role": bucket.role,
-                                   "ip": bucket.ip, "user_agent": bucket.user_agent, "count": bucket.pending,
-                                   "detail": detail})
+                rows.append({"at": bucket.last_at, "first_at": bucket.first_at, "event": key[0],
+                             "account": accounts.pop() if len(accounts) == 1 else "", "role": bucket.role,
+                             "ip": bucket.ip, "user_agent": bucket.user_agent, "count": bucket.pending,
+                             "detail": detail})
+                self._noisy_rows.append(now)
             del self._buckets[key]
+        return rows
 
-    @staticmethod
-    def _write(conn: sqlite3.Connection, values: dict) -> None:
-        with conn:
-            db._append(conn, "login_events", values)
+    def _forget_old_rows(self, now: datetime) -> None:
+        while self._noisy_rows and now - self._noisy_rows[0] >= timedelta(hours=1):
+            self._noisy_rows.popleft()
+
+    # Database part, called without the lock.
+
+    def _write(self, rows: list[dict]) -> None:
+        """Append the rows in one transaction; on any error keep them for the next write."""
+        if not rows:
+            return
+        try:
+            self._insert(rows)
+        except Exception:
+            with self._lock:
+                kept = rows + self._retry
+                if len(kept) > MAX_RETRY:
+                    print(f"login log dropped {len(kept) - MAX_RETRY} rows after failed writes",
+                          file=sys.stderr, flush=True)
+                    kept = kept[-MAX_RETRY:]
+                self._retry = kept
+            raise
+
+    def _insert(self, rows: list[dict]) -> None:
+        # The timeout applies from the first statement on, so no write waits longer than it for the
+        # write lock held by another writer (another request, a migration, the CLI). Backups only
+        # read and do not block it in WAL mode. journal_mode is left alone: init_db set WAL for the
+        # file already, and switching it would need a lock of its own.
+        conn = sqlite3.connect(self.db_path, timeout=BUSY_TIMEOUT_SECONDS)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA synchronous = FULL")
+            with conn:
+                for row in rows:
+                    db._append(conn, "login_events", dict(row))
+        finally:
+            conn.close()
+
+
+def _report(e: Exception) -> None:
+    print(f"login log write failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
 
 
 def _iso(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).isoformat(timespec="seconds")
-
-
-def _noisy_rows_last_hour(conn: sqlite3.Connection, now: datetime) -> int:
-    marks = ", ".join("?" for _ in COLLAPSED)
-    return conn.execute(f"SELECT COUNT(*) FROM login_events WHERE at >= ? AND event IN ({marks})",
-                        (_iso(now - timedelta(hours=1)), *COLLAPSED)).fetchone()[0]
 
 
 # ── Reading ───────────────────────────────────────────────────────────────

@@ -122,13 +122,97 @@ def test_a_failing_log_write_never_breaks_the_login(client, app, monkeypatch, ca
     def broken(*_args, **_kwargs):
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(loginlog.LoginLog, "_write", staticmethod(broken))
-    assert post_login(client, password="nope").status_code == 401
-    assert post_login(client).status_code == 302
-    captured = capsys.readouterr()
-    assert captured.out == f"login failed ip={IP}\n"
-    assert "login log write failed: OperationalError: database is locked" in captured.err
-    assert client.get("/invoices").status_code == 200
+    with monkeypatch.context() as m:
+        m.setattr(loginlog.LoginLog, "_insert", broken)
+        assert post_login(client, password="nope").status_code == 401
+        assert post_login(client).status_code == 302
+        captured = capsys.readouterr()
+        assert captured.out == f"login failed ip={IP}\n"
+        assert "login log write failed: OperationalError: database is locked" in captured.err
+        assert client.get("/invoices").status_code == 200
+        assert rows(app) == []
+    # Nothing was lost: the kept rows go out with the next write.
+    app.extensions["login_log"].flush()
+    assert [r["event"] for r in rows(app)] == ["login_failed", "login_ok"]
+
+
+def failing_once(monkeypatch, times=1):
+    real = loginlog.LoginLog._insert
+    left = [times]
+
+    def insert(self, rows):
+        if left[0]:
+            left[0] -= 1
+            raise sqlite3.OperationalError("database is locked")
+        return real(self, rows)
+
+    monkeypatch.setattr(loginlog.LoginLog, "_insert", insert)
+
+
+def test_a_failed_first_row_of_a_window_is_written_later(log, monkeypatch):
+    lg, clock, conn = log
+    failing_once(monkeypatch)
+    lg.record("login_failed", ip=IP, account="testuser", role="owner")
+    assert events(conn) == []
+    lg.record("login_failed", ip=IP, account="testuser", role="owner")  # collapsed, nothing to write
+    clock.advance(61)
+    lg.record("login_failed", ip=IP, account="testuser", role="owner")
+    assert events(conn) == [("login_failed", 1), ("login_failed", 1), ("login_failed", 1)]
+    assert conn.execute("SELECT at FROM login_events WHERE id = 1").fetchone()[0] == "2026-12-04T09:00:00+00:00"
+    assert chain.verify_chains(conn) == []
+
+
+def test_a_failed_summary_write_never_drops_the_login(log, monkeypatch):
+    lg, clock, conn = log
+    for _ in range(5):
+        lg.record("login_failed", ip=IP)
+    failing_once(monkeypatch)
+    lg.record("login_ok", ip=IP, account="testuser", role="owner")  # summary and login fail together
+    assert events(conn) == [("login_failed", 1)]
+    lg.record("logout", ip=IP, account="testuser", role="owner")
+    assert events(conn) == [("login_failed", 1), ("login_failed", 4), ("login_ok", 1), ("logout", 1)]
+
+
+def test_writes_wait_at_most_the_busy_timeout_and_do_not_queue(log):
+    import threading
+    import time
+
+    lg, _clock, conn = log
+    blocker = sqlite3.connect(lg.db_path)
+    blocker.execute("BEGIN IMMEDIATE")  # e.g. a backup or another write holding the lock
+    durations = []
+
+    def login(i):
+        start = time.monotonic()
+        lg.record("login_ok", ip=f"203.0.113.{i}", account="testuser", role="owner")
+        durations.append(time.monotonic() - start)
+
+    threads = [threading.Thread(target=login, args=(i,)) for i in range(4)]
+    start = time.monotonic()
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    elapsed = time.monotonic() - start
+    blocker.rollback()
+    blocker.close()
+    bound = loginlog.BUSY_TIMEOUT_SECONDS + 1
+    assert len(durations) == 4 and max(durations) < bound and elapsed < bound
+    assert events(conn) == []
+    lg.flush()
+    assert events(conn) == [("login_ok", 1)] * 4
+    assert chain.verify_chains(conn) == []
+
+
+def test_kept_rows_are_capped(log, monkeypatch, capsys):
+    lg, _clock, conn = log
+    monkeypatch.setattr(loginlog, "MAX_RETRY", 3)
+    failing_once(monkeypatch, times=5)
+    for _ in range(5):
+        lg.record("logout", ip=IP)
+    assert "login log dropped" in capsys.readouterr().err
+    lg.flush()
+    assert events(conn) == [("logout", 1)] * 3
 
 
 def test_unknown_events_are_refused(log):
@@ -142,6 +226,12 @@ def test_short_ip():
     assert loginlog.short_ip("2001:db8:1:2::5") == "2001:db8:1::/48"
     assert loginlog.short_ip("unknown") == ""
     assert loginlog.short_user_agent("a\x00b\nc") == "abc"
+    assert loginlog.short_user_agent("Firefox\u202egnp.exe\u2066x\u2069\x1b[31m\u200f") == "Firefoxgnp.exex[31m"
+
+
+def test_control_and_bidi_characters_in_the_user_agent_are_not_stored(client, app):
+    post_login(client, ua="Evil\u202eBrowser\x07\u2067/1.0\u200e")
+    assert rows(app)[0]["user_agent"] == "EvilBrowser/1.0"
 
 
 # ── Flood cap ─────────────────────────────────────────────────────────────
@@ -288,6 +378,7 @@ def test_many_failures_since_the_previous_login_show_a_hint(client, app):
     assert resp.status_code == 302
     page = client.get(resp.headers["Location"]).get_data(as_text=True)
     assert f"{loginlog.FAILURE_HINT_THRESHOLD} fehlgeschlagene Anmeldeversuche seit der vorherigen Anmeldung" in page
+    assert '<a href="/anmeldungen">Anmeldeprotokoll ansehen</a>' in page  # a link, not escaped text
     assert "fehlgeschlagene Anmeldeversuche" in client.get("/anmeldungen").get_data(as_text=True)
     post_login(client)  # a further login without failures in between: no hint
     assert "fehlgeschlagene Anmeldeversuche" not in client.get("/anmeldungen").get_data(as_text=True)
