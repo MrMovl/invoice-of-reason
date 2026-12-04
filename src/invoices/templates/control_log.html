@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Kontrollprotokoll{% endblock %}
+{% block content %}
+<h1>Kontrollprotokoll</h1>
+
+<p class="lede">Durchgeführte Integritätsprüfungen, Backups, Wiederherstellungstests und Datenexporte. Einträge können nicht geändert oder gelöscht werden. Zeiten in UTC.</p>
+
+{% if runs %}
+<div class="table-wrap card">
+<table>
+  <thead><tr><th>Zeitpunkt</th><th>Kontrolle</th><th>Ergebnis</th><th>Details</th><th>Version</th></tr></thead>
+  <tbody>
+  {% for r in runs %}
+  <tr>
+    <td><time>{{ r.at[:10]|de_date }} {{ r.at[11:16] }} UTC</time></td>
+    <td>{{ control_labels.get(r.kind, r.kind) }}</td>
+    <td>{% if r.ok %}<span class="badge badge-paid">OK</span>{% else %}<span class="badge badge-overdue">Fehler</span>{% endif %}</td>
+    <td class="muted">{{ r.detail }}</td>
+    <td><code>{{ r.app_version }}</code></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if runs|length == limit %}<p class="muted">Die neuesten {{ limit }} Einträge; alle stehen im Datenexport (control_runs.csv).</p>{% endif %}
+{% else %}
+<p class="card empty">Noch keine Kontrollen protokolliert.</p>
+{% endif %}
+
+<h2>Datenexport (Datenträgerüberlassung)</h2>
+<p class="lede">ZIP mit allen Tabellen als CSV, Beschreibung <code>index.xml</code> für die Prüfsoftware, allen Rechnungen, Angeboten und Belegen sowie einer Erläuterung. Exporte erstellt der Inhaber{% if audit_years %}; hier stehen die Exporte der freigegebenen Jahre {{ audit_years|join(', ') }}{% endif %}.</p>
+{% if exports %}
+<div class="table-wrap card">
+<table>
+  <thead><tr><th>Datei</th><th class="num">Größe</th><th></th></tr></thead>
+  <tbody>
+  {% for e in exports %}
+  <tr>
+    <td><code>{{ e.name }}</code></td>
+    <td class="num">{{ '%.1f'|format(e.stat().st_size / 1024) }} KB</td>
+    <td><a href="{{ url_for('web.audit_export_download', name=e.name) }}">Herunterladen</a></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="card empty">Noch kein Datenexport{% if audit_years %} für diese Jahre{% endif %}. Bitte beim Inhaber anfragen.</p>
+{% endif %}
+{% endblock %}

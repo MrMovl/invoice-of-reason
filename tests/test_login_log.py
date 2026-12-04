@@ -392,7 +392,7 @@ def test_the_login_log_is_not_in_the_z3_export(store):
         readme = zf.read("README.txt").decode()
         index = zf.read("index.xml").decode()
     assert "login_events.csv" not in names and "login_events" not in index
-    assert "Nicht enthalten ist nur das Anmeldeprotokoll (login_events)" in readme
+    assert "Nicht enthalten sind nur das Anmeldeprotokoll (login_events)" in readme
 
 
 def test_the_login_log_is_in_the_backup_and_checked_by_the_restore_test(store):

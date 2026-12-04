@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Prüferzugänge{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('web.backup_list') }}">← Backups</a></p>
+<h1>Prüferzugänge</h1>
+
+<p class="lede">Für den unmittelbaren Datenzugriff bei einer Außenprüfung (GoBD Rz. 165, Z1): Der Prüfer meldet sich auf derselben Anmeldeseite an und kann Rechnungen, Stornorechnungen, Angebote, Belege mit ihren Dateien, die Verläufe, die Jahre mit der Anlage EÜR und das Kontrollprotokoll ansehen, filtern und herunterladen, aber nichts ändern. Mit Prüfungsjahren sieht er nur Datensätze dieser Jahre. Nicht sichtbar: Backups, Anmeldeprotokoll, diese Seite, Absenderdaten und das Formular für neue Rechnungen. Anlegen, Widerrufen und Ablauf werden protokolliert.</p>
+
+{% if password %}
+<div class="flash flash-ok" role="status">
+  <p>Prüferzugang <strong>{{ created.username }}</strong> angelegt, gültig bis {{ created.valid_until|de_date }}{% if created.years %}, Jahre {{ created.years|join(', ') }}{% else %}, alle Jahre{% endif %}.</p>
+  <p>Passwort: <code class="hash">{{ password }}</code></p>
+  <p>Das Passwort wird nur jetzt angezeigt und nirgends im Klartext gespeichert. Dem Prüfer persönlich oder auf einem anderen Weg als den Benutzernamen übergeben. Geht es verloren: Zugang widerrufen und einen neuen anlegen.</p>
+</div>
+{% endif %}
+
+<h2>Neuen Zugang anlegen</h2>
+<form method="post" action="{{ url_for('web.auditor_create') }}" class="card form-grid">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Benutzername <small>(Kleinbuchstaben, Ziffern, . _ -)</small>
+    <input name="username" value="{{ form.username }}" maxlength="32" pattern="[a-z0-9][a-z0-9._\-]{2,31}" required>
+  </label>
+  <label>Gültig bis <small>(Pflicht, höchstens {{ max_days }} Tage)</small>
+    <input name="valid_until" type="date" value="{{ form.valid_until }}" min="{{ today }}" max="{{ max_until }}" required>
+  </label>
+  <label class="span-2">Prüfungsjahre <small>(optional, z. B. 2024, 2025; leer = alle Jahre)</small>
+    <input name="years" value="{{ form.years }}" maxlength="60" placeholder="2024, 2025">
+  </label>
+  <div class="actions">
+    <button class="btn btn-primary" type="submit">Zugang anlegen</button>
+    <p class="hint">Das Programm erzeugt das Passwort und zeigt es einmal an. Nach der Prüfung den Zugang widerrufen; spätestens am Tag nach „Gültig bis“ ist er gesperrt.</p>
+  </div>
+</form>
+
+<h2>Zugänge</h2>
+{% if accounts %}
+<div class="table-wrap card">
+<table>
+  <thead><tr><th>Benutzername</th><th>Stand</th><th>Gültig bis</th><th>Jahre</th><th>Angelegt</th><th><span class="sr-only">Aktion</span></th></tr></thead>
+  <tbody>
+  {% for a in accounts %}
+  <tr>
+    <td><code>{{ a.username }}</code></td>
+    <td>{% if a.active %}<span class="badge badge-paid">aktiv</span>{% else %}<span class="badge badge-expired">{{ state_labels[a.state] }}</span>{% if a.ended_at %} <small>{{ a.ended_at|local_date }}</small>{% endif %}{% endif %}</td>
+    <td>{{ a.valid_until|de_date }}</td>
+    <td>{{ a.years|join(', ') if a.years else 'alle' }}</td>
+    <td>{{ a.created_at|local_date }}</td>
+    <td>
+      {% if a.active %}
+      <details>
+        <summary>Widerrufen</summary>
+        <form method="post" action="{{ url_for('web.auditor_revoke', username=a.username) }}" class="row">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label>Grund <small>(optional)</small> <input name="reason" maxlength="500" placeholder="Prüfung beendet"></label>
+          <button class="btn btn-danger" type="submit">Zugang {{ a.username }} widerrufen</button>
+        </form>
+      </details>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="card empty">Noch keine Prüferzugänge.</p>
+{% endif %}
+
+{% if history %}
+<h2>Protokoll</h2>
+<div class="table-wrap card">
+<table>
+  <thead><tr><th>Zeitpunkt</th><th>Zugang</th><th>Schritt</th><th>Details</th></tr></thead>
+  <tbody>
+  {% for h in history %}
+  <tr>
+    <td><time>{{ h.at[:10]|de_date }} {{ h.at[11:16] }} UTC</time></td>
+    <td><code>{{ h.username }}</code></td>
+    <td>{{ {'created': 'Angelegt', 'revoked': 'Widerrufen', 'expired': 'Abgelaufen'}.get(h.action, h.action) }}</td>
+    <td class="muted">{{ h.detail }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

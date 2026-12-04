@@ -181,13 +181,13 @@ Systemprotokoll. Bedienung und Wirkung: Teil 2.13.
 | `id` | laufende Nummer, lückenlos |
 | `at` | Zeitpunkt (UTC); bei einem Sammeleintrag der letzte zusammengefasste Versuch |
 | `first_at` | nur bei einem Sammeleintrag: der erste zusammengefasste Versuch (UTC) |
-| `event` | `login_ok` Anmeldung, `login_failed` Fehlversuch, `login_locked` Versuch während der Sperre nach 5 Fehlversuchen (Passwort wird nicht geprüft), `logout` Abmeldung, `session_expired` Anfrage mit abgelaufener Sitzung, `session_rejected` Anfrage mit ungültig signiertem Sitzungs-Cookie |
-| `account` | Name des Kontos, nur wenn es ein bekanntes Konto ist; sonst leer |
-| `role` | Rolle des Kontos: `owner` (Unternehmer); vorgesehen für einen nur lesenden Prüferzugang (Z1): `auditor` |
+| `event` | `login_ok` Anmeldung, `login_failed` Fehlversuch (oder richtiges Passwort eines widerrufenen oder abgelaufenen Prüferzugangs, mit Grund in `detail`), `login_locked` Versuch während der Sperre nach 5 Fehlversuchen (Passwort wird nicht geprüft), `logout` Abmeldung, `session_expired` Anfrage mit abgelaufener Sitzung, `session_rejected` Anfrage mit ungültig signiertem Sitzungs-Cookie, `session_ended` Sitzung eines Prüferzugangs beendet, weil er inzwischen widerrufen oder abgelaufen ist |
+| `account` | Name des Kontos, nur wenn es ein bekanntes Konto ist (Unternehmer oder ein Prüferzugang in `auditor_accounts`, gleich in welchem Stand); sonst leer |
+| `role` | Rolle des Kontos: `owner` (Unternehmer) oder `auditor` (nur lesender Prüferzugang, Z1) |
 | `ip` | Netz der IP-Adresse des Clients, gekürzt: IPv4 auf /24 (`192.0.2.0/24`), IPv6 auf /48 |
 | `user_agent` | Kennung des Browsers, höchstens 120 Zeichen, ohne Steuerzeichen |
 | `count` | Anzahl der Versuche, für die der Eintrag steht (1 oder mehr bei einem Sammeleintrag) |
-| `detail` | `unbekannter Benutzername`, `Sammeleintrag` oder `Sammeleintrag über alle Adressen (Obergrenze je Stunde erreicht)` |
+| `detail` | `unbekannter Benutzername`, `Sammeleintrag`, `Sammeleintrag über alle Adressen (Obergrenze je Stunde erreicht)`, bei einem Prüferzugang `Prüferzugang widerrufen` oder `Prüferzugang abgelaufen` |
 | `hash` | Glied der Hash-Kette (3.4) |
 
 Kein Buchungsbeleg und keine Aufzeichnung der Buchführung, sondern Nachweis des Zugriffsschutzes
@@ -255,6 +255,46 @@ keine Geschäftsvorfälle, und gehört deshalb nicht zum Datenzugriff nach Rz. 1
 nicht exportiert (`export.NOT_EXPORTED`, Hinweis in `README.txt` des Exports), liegt aber als Teil
 der Datenbank in jeder Sicherung, wird mit ihr geprüft und ist im Programm einsehbar.
 
+### auditor_accounts, auditor_events – Prüferzugänge (Z1)
+
+Nur lesende Zugänge für einen Prüfer bei einer Außenprüfung (Teil 2.15, Rz. 165). Kein
+Buchungsbeleg und keine Aufzeichnung der Buchführung, sondern Teil des Zugriffsschutzes.
+
+`auditor_accounts`, ein Datensatz je Zugang, wird einmal geschrieben und nie geändert oder
+gelöscht (Trigger `auditor_accounts_no_update`, `auditor_accounts_no_delete`):
+
+| Feld | Bedeutung |
+|---|---|
+| `id` | laufende Nummer |
+| `username` | Benutzername, eindeutig, auch nach Widerruf nie wieder vergeben (3–32 Zeichen: Kleinbuchstaben, Ziffern, `.`, `_`, `-`); nie der Name des Unternehmers |
+| `password_hash` | scrypt-Hash des vom Programm erzeugten Passworts (24 Zeichen, etwa 144 Bit), dasselbe Verfahren wie beim Passwort des Unternehmers; das Passwort selbst wird nirgends gespeichert |
+| `valid_until` | letzter gültiger Tag (ISO-Datum), beim Anlegen höchstens 90 Tage im Voraus |
+| `years` | Prüfungsjahre, durch Komma getrennt (`2024,2025`); leer für alle Jahre |
+| `created_at` | Zeitpunkt des Anlegens (UTC) |
+
+`auditor_events` ist der Verlauf, nur anfügbar, Teil der Hash-Kette (3.4), mit `state_hash` über den
+Datensatz in `auditor_accounts` wie bei Rechnungen und Belegen. Eine stille Änderung von
+Ablaufdatum, Jahren oder Hash fällt damit bei jeder Prüfung auf.
+
+| `action` | Bedeutung, `detail` |
+|---|---|
+| `created` | angelegt; `gültig bis <Datum>, Jahre: <Jahre oder alle>` |
+| `revoked` | vom Unternehmer widerrufen; Grund, falls angegeben |
+| `expired` | abgelaufen; `abgelaufen, gültig bis <Datum>` |
+
+Der Trigger `auditor_events_final` lässt je Zugang genau einen `created`-Eintrag als ersten zu und
+danach höchstens einen `revoked` oder `expired`: Ein beendeter Zugang wird nicht wieder aktiv,
+der Unternehmer legt dann einen neuen an. Der Stand eines Zugangs ergibt sich aus diesen
+Einträgen und dem Datum: aktiv bis einschließlich `valid_until`, danach abgelaufen, auch bevor
+der `expired`-Eintrag geschrieben ist. Geschrieben wird er beim ersten Bemerken: beim Start des
+Programms, bei einem Anmeldeversuch oder einer Anfrage des Zugangs, auf der Seite
+„Prüferzugänge“, bei `invoices auditors`, `auditor-revoke` und `invoices verify`. Sein Zeitpunkt ist
+also der des Bemerkens; das tatsächliche Ende steht im `detail`.
+
+Beide Tabellen sind nicht im Datenexport (`export.NOT_EXPORTED`, Begründung wie beim
+Anmeldeprotokoll; außerdem enthalten sie Passwort-Hashes). Sie liegen in jeder Sicherung und werden
+mit ihr geprüft.
+
 ### system_events – Systemprotokoll
 
 | `action` | `detail` |
@@ -318,15 +358,17 @@ Fehler), `app_version`, `hash`. Siehe Teil 5.
 Wer Zugriff auf die Datenbankdatei hat, könnte Trigger entfernen. Deshalb gilt zusätzlich:
 
 - **Kette:** In jeder Protokolltabelle (`events`, `expense_events`, `quote_events`,
-  `system_events`, `control_runs`, `external_receipts`, `locked_years`, `login_events`) ist
+  `system_events`, `control_runs`, `external_receipts`, `locked_years`, `login_events`,
+  `auditor_events`) ist
   `hash = SHA-256(hash des Eintrags mit id−1 als Hex-Text, beim ersten Eintrag leer || kanonisch(Eintrag ohne hash))`.
 - **Kanonische Form:** JSON-Objekt aller Spalten, Schlüssel sortiert, ohne Felder mit NULL oder
   leerem Text, ohne Leerzeichen zwischen Elementen, UTF-8 ohne Escape von Nicht-ASCII-Zeichen.
-- **Zustand:** `state_hash` in `events`/`expense_events`/`quote_events` = SHA-256(kanonisch(Datensatz
-  aus `invoices`/`expenses`/`quotes` nach der Änderung, ohne `updated_at`)).
+- **Zustand:** `state_hash` in `events`/`expense_events`/`quote_events`/`auditor_events` =
+  SHA-256(kanonisch(Datensatz aus `invoices`/`expenses`/`quotes`/`auditor_accounts` nach der
+  Änderung, ohne `updated_at`)).
 - **Prüfung** (`invoices verify`, jede Sicherung, Backups-Seite, Export, Wiederherstellungstest):
   - lückenlose ids und korrekte Hashes in jeder Kette,
-  - für jede Rechnung, jeden Beleg und jedes Angebot stimmt der `state_hash` des letzten Verlaufseintrags mit dem
+  - für jede Rechnung, jeden Beleg, jedes Angebot und jeden Prüferzugang stimmt der `state_hash` des letzten Verlaufseintrags mit dem
     aktuellen Datensatz überein (erkennt Änderungen ohne Protokoll),
   - alle Schutz-Trigger des aktuellen Schemastands sind vorhanden.
 - **Anker:** Jede Sicherung speichert im Manifest den letzten Eintrag (id, hash) jeder Kette. Der
@@ -407,6 +449,7 @@ ausgeführter Migrationen. Migrationen ändern nur Struktur oder Format, nie Inh
 | 11 | Spalte `from_quote_id` in `invoices` (Verweis auf `quotes`, Vorgabe NULL: die kanonische Form lässt NULL weg, Hashes und `state_hash` bestehender Datensätze bleiben gültig), Index darauf, Trigger `invoices_quote_reference`, `invoices_quote_single`, `invoices_quote_single_reopen` und `quotes_invoiced_stay_accepted`; `invoices_immutable` mit der Spalte neu erstellt |
 | 12 | Tabelle `locked_years` mit Anfüge-Triggern und `locked_years_alternate`, Teil der Hash-Kette; Sperr-Trigger `invoices_locked_year_insert`, `invoices_locked_year_update`, `expenses_locked_year_insert`, `expenses_locked_year_booking`, `expenses_locked_year_reverse_charge`, `external_receipts_locked_year` (3.3 Nr. 8). Nur eine neue Tabelle und neue Trigger: kein bestehender Datensatz, Hash, `state_hash` oder Trigger ändert sich, und ohne Eintrag in `locked_years` greift keiner der neuen Trigger; `invoices verify` bleibt auf einer bestehenden Datenbank grün. Die Trigger-Prüfung und die Wiederherstellung fehlender Trigger beim Start erfassen die neuen Trigger wie alle anderen |
 | 13 | Tabelle `login_events` (Anmeldeprotokoll) mit Anfüge-Triggern, Teil der Hash-Kette, Index auf `at`. Nur eine neue Tabelle: kein bestehender Datensatz, Hash, `state_hash` oder Trigger ändert sich; `invoices verify` bleibt auf einer bestehenden Datenbank grün. `event` hat bewusst keinen CHECK, damit spätere Ereignisse (Prüferzugang) keinen Neuaufbau der Tabelle brauchen; das Programm schreibt nur die bekannten |
+| 14 | Tabellen `auditor_accounts` (Trigger gegen Ändern und Löschen) und `auditor_events` (Anfüge-Trigger, `auditor_events_final`, Teil der Hash-Kette mit `state_hash`), Index auf `account_id`. Nur neue Tabellen: kein bestehender Datensatz, Hash, `state_hash` oder Trigger ändert sich; `invoices verify` bleibt auf einer bestehenden Datenbank grün. Trigger-Prüfung, Wiederherstellung fehlender Trigger, Sicherungsmanifest und Wiederherstellungstest erfassen die neuen Trigger und die neue Kette wie alle anderen |
 
 ## 3.8 Zuordnung zur Anlage EÜR (Rz. 97)
 
@@ -487,3 +530,91 @@ verworfene und offene Belege, Anlagegüter, Erstattungen und § 13b ab.
 **Datenexport:** `euer_zeilen.csv` (Summe je Jahr und Zeile, Zahl der Belege, davon nicht
 zugeordnet, Version, Quelle) und `euer_belege.csv` (je zählendem Beleg: Tabelle, id, Zeile,
 Betrag auf dem Beleg, zählender Betrag), beschrieben in `index.xml`.
+
+## 3.9 Rollen und Rechteprüfung (Z1, Rz. 165)
+
+Zwei Rollen: `owner`, der Unternehmer (ein Konto, Name und Passwort-Hash in der Umgebung, 4.2),
+und `auditor`, ein Prüferzugang (`auditor_accounts`). Beide melden sich auf derselben Seite an;
+die Rolle steht in der signierten Sitzung.
+
+**Eine zentrale Prüfung, Verweigerung als Regel.** Vor jeder Anfrage prüft `web.role_check`:
+
+1. Ohne Sitzung entscheidet die Anmeldepflicht der Seite.
+2. Eine Sitzung des Unternehmers darf alles. Als Unternehmer gilt nur eine Sitzung mit dem Namen
+   aus der Umgebung (Sitzungen von vor der Einführung der Rollen ohne Rolle eingeschlossen).
+3. Eine Prüfersitzung wird bei jeder Anfrage gegen die Datenbank geprüft: Ist der Zugang
+   widerrufen oder abgelaufen, endet die Sitzung mit dieser Anfrage (`session_ended` im
+   Anmeldeprotokoll, Weiterleitung zur Anmeldung). Sonst ist die Anfrage nur erlaubt, wenn ihr
+   Endpunkt in der Liste `web.AUDITOR_ENDPOINTS` steht und die Methode GET oder HEAD ist. Einzige
+   Ausnahme ist POST auf `web.logout` (`AUDITOR_POST_ENDPOINTS`): Die Abmeldung beendet nur die
+   eigene Sitzung und ändert keine Daten. Alles andere, jeder POST und jeder künftig hinzukommende
+   Endpunkt, wird mit 403 abgewiesen, bevor eine Seite ausgeführt wird.
+4. Jede andere Sitzung (etwa nach einer Änderung des Unternehmernamens) wird beendet.
+
+**Freigegebene Endpunkte (nur lesend):** `static`, `web.healthz`, `web.login` (nur die Seite),
+`web.index`, `web.invoice_list`, `web.invoice_detail`, `web.invoice_pdf`, `web.quote_list`,
+`web.quote_detail`, `web.quote_pdf`, `web.expense_list`, `web.expense_detail`, `web.expense_file`,
+`web.external_receipts`, `web.year_list`, `web.year_euer`, `web.year_euer_line`, `web.control_log`
+(Kontrollprotokoll) und `web.audit_export_download` (Herunterladen eines vorhandenen Exports).
+Jeder dieser Endpunkte schreibt nichts: weder in die Datenbank noch in eine Datei. Alle übrigen
+Endpunkte stehen in `web.OWNER_ONLY`; der Test verlangt, dass jeder Endpunkt in genau einer der
+Listen steht. Bewusst nicht
+freigegeben sind auch lesende Seiten mit Nebenwirkung oder ohne Bezug zur Prüfung: das
+Anmeldeprotokoll (das Öffnen schreibt offene Sammeleinträge), die Backups-Seite und Sicherungen,
+das Erzeugen eines Exports (schreibt eine Datei und einen Eintrag im Kontrollprotokoll), die
+Formulare für neue Rechnungen und Angebote (zeigen die Absenderdaten mit Bankverbindung und
+reservieren nichts, sind aber Schreibformulare), die Vorschauen und die Seite „Prüferzugänge“.
+Der Test `tests/test_auditor.py` geht die gesamte URL-Tabelle des Programms durch und prüft für
+jeden Endpunkt und jede Methode, dass er entweder freigegeben ist oder abgewiesen wird, und dass
+dabei weder Datenbank noch Dateien sich ändern. Ein neuer Endpunkt ist damit für Prüfer gesperrt,
+bis er bewusst in die Liste aufgenommen wird.
+
+**Bedienelemente.** Die Seiten blenden für Prüfer alle Formulare und Schaltflächen zum Ändern aus;
+die Buchungsdaten eines Belegs stehen in gesperrten Feldern. Maßgeblich ist aber die Prüfung oben,
+nicht die Darstellung. Jede Seite zeigt oben „Prüferzugang (nur lesen), gültig bis …“ mit den
+Prüfungsjahren.
+
+**Prüfungsjahre.** Hat ein Zugang Prüfungsjahre, gilt für Listen, Summen, Detailseiten, Dateien und
+Auswertungen dieselbe Regel (`web._scope`): Ein Datensatz gehört zu einem Jahr, wenn eines seiner
+eigenen Daten hineinfällt:
+
+| Datensatz | Datum |
+|---|---|
+| Rechnung, Stornorechnung | Rechnungsdatum oder Zahlungsdatum (eine Einnahme zählt im Jahr der Zahlung) |
+| Beleg | Buchungsdatum (3.5) oder Rechnungsdatum |
+| Angebot | Angebotsdatum, oder es ist das Angebot einer Rechnung, die dazugehört |
+| externer Umsatz | Datum des Zahlungseingangs |
+
+Ein Datensatz außerhalb ist für den Prüfer nicht vorhanden: Die Detailseite und die Datei antworten
+mit 404 wie bei einer falschen Nummer. Die Listen zeigen immer genau ein Prüfungsjahr (ohne Jahr
+oder mit einem anderen leitet das Programm auf das neueste Prüfungsjahr um), damit jede Summe auf
+der Seite innerhalb der Prüfung bleibt. „Jahre“ und „Anlage EÜR“ zeigen nur Prüfungsjahre, die
+Lückenanalyse der Nummernkreise nur deren Nummernkreise. Hinweise, die Datensätze beliebiger Jahre
+nennen (Zahlungseingang einer stornierten Rechnung fehlt, eigene Rechnung als Beleg erfasst) und
+die Umsatzgrenzen des laufenden Jahres sieht ein Prüfer mit Prüfungsjahren nicht. Die Zahl der
+noch zu prüfenden Belege und die Kategorien (Filter, Auswahlliste) beziehen sich nur auf Belege
+der Prüfungsjahre. Die Anlage EÜR eines Prüfungsjahres entscheidet über Zeile 12 (§ 19 UStG)
+anhand des Umsatzes des Vorjahres; dieser fließt nur als Ergebnis (Kleinunternehmerregelung
+gilt oder entfällt) in die Seite ein, Datensätze des Vorjahres zeigt sie nicht. Das
+Kontrollprotokoll ist nicht nach Jahren getrennt und wird ganz gezeigt; es enthält keine
+Geschäftsvorfälle. Verweise auf einen verknüpften Datensatz außerhalb (Stornorechnung eines
+späteren Jahres, Rechnung aus einem Angebot) nennen nur dessen Nummer mit dem Zusatz „außerhalb
+der Prüfungsjahre“, ohne Datum, Betrag, Status und Link; die Seite selbst bleibt gesperrt.
+
+**Sitzungen.** Die Sitzung ist ein signiertes Cookie (12 Stunden), kein Eintrag auf dem Server. Ein
+kopiertes Cookie bleibt deshalb auch nach der Abmeldung gültig, bis es abläuft oder der Zugang
+widerrufen wird oder abläuft: Erst dann prüft das Programm bei jeder Anfrage, dass der Zugang noch
+aktiv ist, und beendet die Sitzung. Für einen Prüferzugang heißt das: nach der Prüfung widerrufen,
+nicht nur abmelden (Teil 4.6). Ein Anmeldeversuch mit dem richtigen Passwort eines beendeten Zugangs
+zählt für die Sperre nach 5 Fehlversuchen mit (ohne Zeile für fail2ban), so dass er keine
+unbegrenzten Passwortprüfungen auslösen kann.
+
+**Datenexport (Z3) für den Prüfer.** Der Prüfer kann keinen Export erzeugen, weil das eine Datei und
+einen Eintrag im Kontrollprotokoll schreibt. Er kann die vom Unternehmer erzeugten Exporte auf der
+Seite „Kontrollprotokoll“ herunterladen, mit Prüfungsjahren nur die Jahresexporte dieser Jahre
+(`gobd-export-<Jahr>-…zip`), nicht den Export aller Jahre. Ein Jahresexport enthält nur Daten
+dieses Jahres, auch in den Protokollen: außerhalb erfasste Umsätze nach Datum des Zahlungseingangs,
+die Jahressperre nach Jahr, System- und Kontrollprotokoll nach dem Jahr ihres Zeitpunkts (UTC).
+Damit enthält er insbesondere keine späteren Änderungen der Absenderdaten aus `system_events`.
+Diese Protokolle sind im Jahresexport Ausschnitte ihrer Hash-Kette (Erläuterung in `README.txt`
+des Exports, `docs/EXPORT.md`).

@@ -5,7 +5,7 @@
   <h1>Archiv</h1>
   <form method="get" class="filters">
     <select name="year" aria-label="Jahr">
-      <option value="">Alle Jahre</option>
+      {% if not audit_years %}<option value="">Alle Jahre</option>{% endif %}
       {% for y in years %}<option value="{{ y }}" {{ 'selected' if y == year }}>{{ y }}</option>{% endfor %}
     </select>
     <select name="status" aria-label="Status">
@@ -55,7 +55,7 @@
   </dl>
 </section>
 
-{% include "_turnover.html" %}
+{% if turnover %}{% include "_turnover.html" %}{% endif %}
 
 {% if rows %}
 <div class="table-wrap card">
@@ -88,6 +88,6 @@
 </table>
 </div>
 {% else %}
-<p class="card empty">Keine Rechnungen gefunden. <a href="{{ url_for('web.invoice_new') }}">Erste Rechnung erstellen</a>.</p>
+<p class="card empty">Keine Rechnungen gefunden.{% if not auditor %} <a href="{{ url_for('web.invoice_new') }}">Erste Rechnung erstellen</a>.{% endif %}</p>
 {% endif %}
 {% endblock %}

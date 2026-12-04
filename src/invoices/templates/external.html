@@ -5,6 +5,7 @@
 
 <p class="lede">Nur für die Umsatzgrenzen der Kleinunternehmerregelung (§ 19 UStG): Für die Umsatzsteuer hat eine Person ein Unternehmen mit allen selbständigen Tätigkeiten (§ 2 Abs. 1 Satz 2 UStG), also zählen auch Einnahmen, die nicht über dieses Programm abgerechnet werden. Die Aufzeichnungen und Belege dieser Tätigkeiten werden außerhalb geführt; hier stehen nur die Beträge für die Grenzwertüberwachung. Diese Einträge erscheinen nicht in der Einnahmen-/Ausgabenübersicht.</p>
 
+{% if not auditor %}
 <form method="post" class="card form-grid">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <label>Datum des Zahlungseingangs
@@ -30,6 +31,7 @@
     <p class="hint">Einzutragen ist, was vereinnahmt wurde, nicht der Gewinn. Beim Wiederverkauf mit Differenzbesteuerung zählt der volle Verkaufserlös, nicht die Marge. Einträge können nicht geändert oder gelöscht werden; eine Korrektur ist eine Gegenbuchung mit negativem Betrag und Begründung.</p>
   </div>
 </form>
+{% endif %}
 
 {% if years %}
 {% for year, data in years %}

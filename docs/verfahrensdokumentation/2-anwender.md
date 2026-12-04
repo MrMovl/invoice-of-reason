@@ -303,7 +303,7 @@ Sicherungen, das Kontrollprotokoll und erzeugt den Datenexport für die Betriebs
 mit Anzahl), Abmeldungen und abgewiesene Sitzungen mit Zeit, Konto, gekürztem Netz und Browser,
 filterbar nach Ereignis und Datum (Teil 3.2, `login_events`). Sind seit der vorherigen Anmeldung 10
 oder mehr Versuche fehlgeschlagen, weist das Programm direkt nach der Anmeldung und auf der Seite
-darauf hin.
+darauf hin. Ein weiterer Link führt zu den Prüferzugängen (2.15).
 
 ## 2.12 Angebote
 
@@ -466,3 +466,51 @@ abgleichen (Teil 5.2), Kategorien kontrollieren.
 
 **Danach:** EÜR abgeben und das Jahr abschließen (2.13). Die Zuordnung ist auch im Datenexport
 enthalten (`euer_zeilen.csv`, `euer_belege.csv`), mit der Version der Zuordnung.
+
+## 2.15 Prüferzugang (Z1)
+
+Für eine Außenprüfung kann der Unternehmer dem Prüfer einen eigenen, nur lesenden Zugang geben
+(unmittelbarer Datenzugriff, Rz. 165). Ablauf und Übergabe des Passworts: Teil 4.6.
+
+**Zugang anlegen.** Backups → „Prüferzugänge verwalten“ (oder `invoices auditor-create`):
+
+- **Benutzername:** je Prüfung ein neuer Name, z. B. `pruefer-2026`. Ein Name wird nie zweimal
+  vergeben, auch nicht nach dem Widerruf.
+- **Gültig bis:** Pflicht, der letzte Tag, an dem der Zugang gilt; höchstens 90 Tage im Voraus.
+  Dauert die Prüfung länger, wird danach ein neuer Zugang angelegt.
+- **Prüfungsjahre:** optional, z. B. `2024, 2025`. Leer heißt alle Jahre.
+
+Nach dem Anlegen zeigt die Seite das vom Programm erzeugte Passwort genau einmal. Gespeichert wird
+nur sein Hash; ein vergessenes Passwort lässt sich nicht anzeigen, dann Zugang widerrufen und neu
+anlegen.
+
+**Widerrufen.** In der Liste der Zugänge „Widerrufen“, optional mit Grund (oder
+`invoices auditor-revoke`). Der Prüfer kann sich danach nicht mehr anmelden; eine offene Sitzung
+endet mit seiner nächsten Anfrage. Nach „Gültig bis“ geschieht dasselbe von selbst. Anlegen,
+Widerruf und Ablauf stehen im Protokoll unter der Liste; ein beendeter Zugang wird nicht wieder
+aktiv.
+
+**Was der Prüfer sieht.** Er meldet sich auf derselben Anmeldeseite an. Jede Seite zeigt oben
+„Prüferzugang (nur lesen), gültig bis …“ mit den Prüfungsjahren. Er sieht:
+
+- das Archiv mit Rechnungen und Stornorechnungen, mit Filtern, Suche, Summen und Lückenanalyse,
+  die Detailseiten mit Verlauf und die PDFs,
+- die Angebote mit Verlauf und PDFs,
+- die Ausgaben mit Filtern und Summen, die Belege mit Buchungsdaten (gesperrte Felder), Verlauf
+  und Originaldatei, bei E-Rechnungen die lesbare Ansicht,
+- die Umsätze außerhalb des Programms (2.10),
+- „Jahre“ mit Einnahmen, Ausgaben und Sperrstand sowie die Anlage EÜR mit den Belegen je Zeile,
+- das Kontrollprotokoll und die vom Unternehmer erzeugten Datenexporte zum Herunterladen.
+
+Mit Prüfungsjahren zeigen alle Listen, Summen und Auswertungen nur Datensätze dieser Jahre (Regel
+in Teil 3.9); die Listen zeigen jeweils ein Prüfungsjahr, wählbar oben. Ein Datensatz eines anderen
+Jahres ist auch über eine direkte Adresse nicht erreichbar. Datenexporte stehen nur für die
+Prüfungsjahre bereit, nicht der Export aller Jahre. Den Export erzeugt der Unternehmer vorher auf
+der Backups-Seite (2.11).
+
+**Was der Prüfer nicht sieht und nicht kann.** Keine Änderung irgendeiner Art: keine Rechnung,
+kein Angebot, kein Upload, kein Status, keine Notiz, keine Jahressperre, keine Vorschau. Nicht
+sichtbar sind die Backups-Seite mit den Sicherungen, das Anmeldeprotokoll, die Prüferzugänge, die
+Formulare für neue Rechnungen und Angebote und damit die Absenderdaten mit Bankverbindung über das
+hinaus, was auf den Rechnungen steht. Versucht er eine gesperrte Seite, antwortet das Programm mit
+„nur lesend“.

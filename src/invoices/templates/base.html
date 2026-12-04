@@ -28,10 +28,14 @@
       <a href="{{ url_for('web.expense_list') }}" {% if request.endpoint in ('web.expense_list', 'web.expense_detail') %}aria-current="page"{% endif %}>Ausgaben</a>
       <a href="{{ url_for('web.external_receipts') }}" {% if request.endpoint == 'web.external_receipts' %}aria-current="page"{% endif %}>Extern</a>
       <a href="{{ url_for('web.year_list') }}" {% if request.endpoint == 'web.year_list' %}aria-current="page"{% endif %}>Jahre</a>
-      <a href="{{ url_for('web.backup_list') }}" {% if request.endpoint == 'web.backup_list' %}aria-current="page"{% endif %}>Backups</a>
+      {% if auditor %}
+      <a href="{{ url_for('web.control_log') }}" {% if request.endpoint == 'web.control_log' %}aria-current="page"{% endif %}>Kontrollprotokoll</a>
+      {% else %}
+      <a href="{{ url_for('web.backup_list') }}" {% if request.endpoint in ('web.backup_list', 'web.auditor_list', 'web.control_log') %}aria-current="page"{% endif %}>Backups</a>
+      {% endif %}
     </nav>
     <div class="topbar-actions">
-      <a class="btn btn-primary" href="{{ url_for('web.invoice_new') }}">Neue Rechnung <span class="arrow" aria-hidden="true">→</span></a>
+      {% if not auditor %}<a class="btn btn-primary" href="{{ url_for('web.invoice_new') }}">Neue Rechnung <span class="arrow" aria-hidden="true">→</span></a>{% endif %}
       <form method="post" action="{{ url_for('web.logout') }}" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="btn-link" type="submit">Abmelden</button>
@@ -43,13 +47,16 @@
     <img class="wave-drift" src="{{ url_for('static', filename='waves.svg') }}" width="1400" height="34" alt="">
   </div>
   <main>
+    {% if auditor %}
+    <p class="flash flash-warn auditor-banner" role="status"><strong>Prüferzugang (nur lesen), gültig bis {{ auditor.valid_until|de_date }}</strong>{% if auditor.years %} · Jahre {{ auditor.years|join(', ') }}{% else %} · alle Jahre{% endif %} · angemeldet als {{ auditor.username }}</p>
+    {% endif %}
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for category, message in messages %}
         <p class="flash flash-{{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</p>
       {% endfor %}
     {% endwith %}
     {% for r in reopened_years %}
-      <p class="flash flash-error" role="status">Das Jahr {{ r.year }} wurde nach dem Abschluss am {{ r.at|local_date }} wieder geöffnet. Grund: „{{ r.reason }}“. Buchungen dieses Jahres sind änderbar, bis es <a href="{{ url_for('web.year_list') }}">wieder abgeschlossen</a> wird.</p>
+      <p class="flash flash-error" role="status">Das Jahr {{ r.year }} wurde nach dem Abschluss am {{ r.at|local_date }} wieder geöffnet. Grund: „{{ r.reason }}“. Buchungen dieses Jahres sind änderbar, bis es {% if auditor %}wieder abgeschlossen{% else %}<a href="{{ url_for('web.year_list') }}">wieder abgeschlossen</a>{% endif %} wird.</p>
     {% endfor %}
     {% block content %}{% endblock %}
   </main>

@@ -16,9 +16,11 @@ TABLE_NAMES = {
     "quote_events": "Angebotsverlauf",
     "locked_years": "Jahressperre (EÜR abgegeben)",
     "login_events": "Anmeldeprotokoll",
+    "auditor_events": "Prüferzugänge",
 }
 # How a record is named in a finding: label and the column that identifies it.
-RECORD_LABELS = {"invoices": ("Rechnung", "number"), "expenses": ("Beleg", "id"), "quotes": ("Angebot", "number")}
+RECORD_LABELS = {"invoices": ("Rechnung", "number"), "expenses": ("Beleg", "id"), "quotes": ("Angebot", "number"),
+                 "auditor_accounts": ("Prüferzugang", "username")}
 
 
 def verify_chains(conn: sqlite3.Connection) -> list[tuple[str, str]]:

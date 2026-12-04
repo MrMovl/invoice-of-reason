@@ -42,8 +42,12 @@
 <div class="detail-grid">
   <section class="card">
     <h2>Buchung</h2>
+    {# Read-only for an auditor: the same fields, disabled, in no form and without the buttons. #}
+    {% if auditor %}<div class="stack">{% else %}
     <form method="post" action="{{ url_for('web.expense_update', expense_id=exp.id) }}" class="stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% endif %}
+      <fieldset class="plain stack"{% if auditor %} disabled{% endif %}>
       <label>Lieferant
         <input name="vendor" value="{{ form.vendor or '' }}" maxlength="120">
       </label>
@@ -111,16 +115,20 @@
       <label>Notiz
         <textarea name="notes" rows="2" maxlength="2000">{{ form.notes or '' }}</textarea>
       </label>
+      </fieldset>
+      {% if not auditor %}
       <div class="actions">
         <button class="btn btn-primary" type="submit">{{ 'Speichern' if exp.reviewed else 'Geprüft, speichern' }}</button>
         {% if next_review %}<button class="btn" type="submit" name="next" value="review">Speichern und nächster</button>{% endif %}
       </div>
-    </form>
+      {% endif %}
+    {% if auditor %}</div>{% else %}</form>{% endif %}
 
     <h2 id="verwerfen">Verwerfen</h2>
     {% if exp.status == 'void' %}
     <p><span class="badge badge-void">Verworfen</span>{% if void_event %} am {{ void_event.at|local_date }}. <span class="muted">{{ void_event.detail }}</span>{% endif %}</p>
     <p class="hint">Der Beleg bleibt archiviert und im Datenexport, zählt aber nicht zu den Ausgaben.</p>
+    {% if not auditor %}
     <details>
       <summary>Verwerfen aufheben</summary>
       <form method="post" action="{{ url_for('web.expense_unvoid', expense_id=exp.id) }}" class="row"
@@ -131,6 +139,9 @@
       </form>
       <p class="hint">Nur wenn das Verwerfen ein Irrtum war. Der Beleg kommt als {{ '„Bezahlt“' if exp.payment_method else '„Offen“' }} zurück; Grund und Zeitpunkt werden protokolliert.</p>
     </details>
+    {% endif %}
+    {% elif auditor %}
+    <p class="hint">Nicht verworfen.</p>
     {% else %}
     <details>
       <summary>Beleg verwerfen (Storno eines Fehl-Uploads)</summary>

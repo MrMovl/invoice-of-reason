@@ -44,8 +44,9 @@ TABLES = {
 # Tables left out on purpose. The login log (GOBD.md item 14) documents access to the program, not
 # a business transaction: it is no Buchungsbeleg and no record of the books, so it is not part of
 # the data access of Rz. 158 ff., and it holds personal data (networks of IP addresses) of the
-# owner and of strangers. It stays in every backup and is shown in the program.
-NOT_EXPORTED = {"login_events"}
+# owner and of strangers. It stays in every backup and is shown in the program. The auditor accounts
+# (GOBD.md item 11) are left out for the same reason, and they hold password hashes.
+NOT_EXPORTED = {"login_events", "auditor_accounts", "auditor_events"}
 # Derived analyses, computed at export time and not stored in the database (docs/GOBD.md item 13).
 EUER_TABLES = {
     "euer_zeilen": "Auswertung: Einnahmen und Ausgaben je Jahr nach den Zeilen der Anlage EÜR (Zufluss-/Abflussprinzip, "
@@ -324,6 +325,12 @@ def _rows(conn: sqlite3.Connection, table: str, year: str | None) -> list[sqlite
         "quotes": f"substr(issue_date, 1, 4) = :year OR id IN ({QUOTED})",
         "quote_events": f"quote_id IN (SELECT id FROM quotes WHERE substr(issue_date, 1, 4) = :year) "
                         f"OR quote_id IN ({QUOTED})",
+        # The logs of the year only: a year export must not carry other years' data, e.g. the
+        # sender configuration logged in system_events or the external receipts of later years.
+        "external_receipts": "substr(received_on, 1, 4) = :year",
+        "locked_years": "year = :year",
+        "control_runs": "substr(at, 1, 4) = :year",
+        "system_events": "substr(at, 1, 4) = :year",
     }.get(table) if year else None
     order = "id" if any(c["name"] == "id" for c in conn.execute(f'PRAGMA table_info("{table}")')) else "rowid"
     sql = f'SELECT * FROM "{table}"' + (f" WHERE {where}" if where else "") + f" ORDER BY {order}"
@@ -502,9 +509,10 @@ expenses/             Die hochgeladenen Belege im Originalformat, Pfad wie in ex
 
 Weitere Tabellen, die eine spätere Programmversion anlegt, liegen ebenfalls als CSV bei und sind in
 index.xml beschrieben. Alle Spalten der Datenbank sind enthalten, es wird nichts herausgefiltert.
-Nicht enthalten ist nur das Anmeldeprotokoll (login_events): Es dokumentiert den Zugriff auf das
-Programm, keine Geschäftsvorfälle, und enthält personenbezogene Daten. Es liegt in jeder
-Datensicherung und ist im Programm einsehbar.
+Nicht enthalten sind nur das Anmeldeprotokoll (login_events) und die Prüferzugänge
+(auditor_accounts, auditor_events): Sie dokumentieren den Zugriff auf das Programm, keine
+Geschäftsvorfälle, und enthalten personenbezogene Daten und Passwort-Hashes. Sie liegen in jeder
+Datensicherung; das Anmeldeprotokoll ist im Programm einsehbar.
 
 Format der CSV-Dateien
 ----------------------
@@ -543,8 +551,12 @@ Auswahl bei Export eines Jahres
 Rechnungen nach Rechnungsdatum (issue_date), Angebote nach Angebotsdatum (issue_date) und dazu
 jedes ältere Angebot, aus dem eine exportierte Rechnung entstand (from_quote_id); Belege nach Buchungsdatum: Zahlungsdatum
 (paid_date), sonst Belegdatum (expense_date), sonst Tag des Hochladens. Die Änderungsprotokolle
-enthalten alle Einträge zu den exportierten Rechnungen, Angeboten und Belegen. System- und Kontrollprotokoll
-sind immer vollständig.
+enthalten alle Einträge zu den exportierten Rechnungen, Angeboten und Belegen. Außerhalb erfasste
+Umsätze nach Datum des Zahlungseingangs (received_on), die Jahressperre nach Jahr (year), System-
+und Kontrollprotokoll nach dem Jahr ihres Zeitpunkts (at, UTC). Diese vier Tabellen sind damit im
+Export eines Jahres Ausschnitte ihrer Hash-Kette: Der erste Eintrag verweist auf einen Vorgänger,
+der nicht im Export liegt, die Kette lässt sich innerhalb des Ausschnitts nachrechnen. Ein Export
+aller Jahre enthält sie vollständig.
 
 Statuswerte
 -----------

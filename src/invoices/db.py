@@ -574,6 +574,50 @@ MIGRATIONS: list[tuple[str, str | Callable[[sqlite3.Connection], None]]] = [
         BEGIN SELECT RAISE(ABORT, 'the login log is append-only'); END;
         """,
     ),
+    (
+        "auditor accounts: read-only access for an Außenprüfung (Z1)",
+        # GOBD.md item 11. Two new tables: no existing row, hash or trigger changes. An account row
+        # is written once and never changed (username, password hash, last valid day, audited
+        # years); its state comes from its events: created, then at most one of revoked or expired.
+        # auditor_events is append-only and hash-chained, and every event seals the account row with
+        # state_hash like the other record histories, so a silent change of the expiry date, the
+        # years or the hash breaks verification.
+        """
+        CREATE TABLE auditor_accounts (
+            id            INTEGER PRIMARY KEY,
+            username      TEXT NOT NULL UNIQUE CHECK (username GLOB '[a-z0-9]*' AND length(username) BETWEEN 3 AND 32),
+            password_hash TEXT NOT NULL CHECK (password_hash != ''),
+            valid_until   TEXT NOT NULL,              -- ISO date, the last day the account is valid
+            years         TEXT NOT NULL DEFAULT '',   -- audited years, comma-separated; '' = all
+            created_at    TEXT NOT NULL
+        );
+        CREATE TRIGGER auditor_accounts_no_update BEFORE UPDATE ON auditor_accounts
+        BEGIN SELECT RAISE(ABORT, 'auditor accounts are never changed'); END;
+        CREATE TRIGGER auditor_accounts_no_delete BEFORE DELETE ON auditor_accounts
+        BEGIN SELECT RAISE(ABORT, 'auditor accounts are never deleted'); END;
+        CREATE TABLE auditor_events (
+            id          INTEGER PRIMARY KEY,
+            account_id  INTEGER NOT NULL REFERENCES auditor_accounts(id),
+            at          TEXT NOT NULL,
+            action      TEXT NOT NULL CHECK (action IN ('created', 'revoked', 'expired')),
+            detail      TEXT NOT NULL DEFAULT '',
+            hash        TEXT NOT NULL DEFAULT '',
+            state_hash  TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX idx_auditor_events_account ON auditor_events(account_id);
+        CREATE TRIGGER auditor_events_append_only_update BEFORE UPDATE ON auditor_events
+        BEGIN SELECT RAISE(ABORT, 'auditor events are append-only'); END;
+        CREATE TRIGGER auditor_events_append_only_delete BEFORE DELETE ON auditor_events
+        BEGIN SELECT RAISE(ABORT, 'auditor events are append-only'); END;
+        CREATE TRIGGER auditor_events_final
+        BEFORE INSERT ON auditor_events
+        WHEN EXISTS (SELECT 1 FROM auditor_events WHERE account_id = NEW.account_id AND action IN ('revoked', 'expired'))
+            OR (NEW.action = 'created') = EXISTS (SELECT 1 FROM auditor_events WHERE account_id = NEW.account_id)
+        BEGIN
+            SELECT RAISE(ABORT, 'an auditor account is created once and ends once');
+        END;
+        """,
+    ),
 ]
 
 
@@ -658,9 +702,9 @@ def _statements(sql: str) -> list[str]:
 # to NULL or '' therefore leave existing hashes valid; other defaults need a re-seal migration.
 
 CHAINED_TABLES = ("events", "expense_events", "system_events", "control_runs", "external_receipts",
-                  "quote_events", "locked_years", "login_events")
+                  "quote_events", "locked_years", "login_events", "auditor_events")
 RECORD_OF = {"events": ("invoices", "invoice_id"), "expense_events": ("expenses", "expense_id"),
-             "quote_events": ("quotes", "quote_id")}
+             "quote_events": ("quotes", "quote_id"), "auditor_events": ("auditor_accounts", "account_id")}
 UNHASHED_RECORD_COLUMNS = ("updated_at",)
 
 
