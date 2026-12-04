@@ -15,7 +15,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from . import db, einvoice, extract
+from . import db, einvoice, extract, yearlock
 from .archive import (
     PAYMENT_METHODS,
     ArchiveError,
@@ -166,6 +166,7 @@ def store_upload(
     stem = slugify(original_filename.rsplit(".", 1)[0], fallback="Beleg")
     rel_path = f"{today.year}/{today:%Y%m%d}_{stem}_{sha[:8]}.{doc_type}"
     now = db.now_iso()
+    detail = f"sha256={sha}"
     row = {
         "vendor": suggestion.vendor[:120],
         "invoice_number": suggestion.invoice_number[:60],
@@ -186,13 +187,20 @@ def store_upload(
         "created_at": now,
         "updated_at": now,
     }
+    # A document is always archived. Dated in a locked year it would be booked there at once (an
+    # upload is "paid" until reviewed), so it starts open and counts nowhere until its payment is
+    # entered: in an open year it is booked there, in the locked year it is refused (yearlock.py).
+    locked_year = yearlock.expense_booking_year({**row, "status": "paid"})
+    if locked_year in yearlock.locked(conn):
+        row["status"] = "open"
+        detail += f"; Belegdatum im abgeschlossenen Jahr {locked_year}: als offen erfasst"
     cols = ", ".join(row)
     marks = ", ".join("?" for _ in row)
     written = False
     try:
         cur = conn.execute(f"INSERT INTO expenses ({cols}) VALUES ({marks})", tuple(row.values()))
         expense_id = cur.lastrowid
-        db.add_expense_event(conn, expense_id, "uploaded", f"sha256={sha}")
+        db.add_expense_event(conn, expense_id, "uploaded", detail)
         _write_once(expenses_dir, rel_path, data)
         written = True
         conn.commit()
@@ -447,6 +455,7 @@ def update_expense(conn: sqlite3.Connection, expense_id: int, values: dict) -> N
         # A note written earlier must not pass as the reason (GoBD Rz. 64): voiding and its
         # reversal each take their own reason, see void_expense and unvoid_expense.
         raise ArchiveError("Verwerfen und Zurückholen nur über den Abschnitt „Verwerfen“, mit Grund.")
+    yearlock.check_expense(conn, row, values)
     changes = [
         f"{FIELD_LABELS[k]}: {_show(k, row[k])} → {_show(k, v)}"
         for k, v in values.items() if row[k] != v
@@ -483,6 +492,7 @@ def void_expense(conn: sqlite3.Connection, expense_id: int, reason: str, today: 
         raise ArchiveError("Beleg nicht gefunden.")
     if row["status"] == "void":
         raise ArchiveError("Beleg ist bereits verworfen.")
+    yearlock.check_expense(conn, row, {"status": "void"})
     today = today or date.today()
     notes = _append_note(row["notes"], f"Verworfen am {format_date(today)}: {reason}")
     with conn:
@@ -533,6 +543,7 @@ def unvoid_expense(conn: sqlite3.Connection, expense_id: int, reason: str, today
     complete = all(row[k] for k in ("vendor", "expense_date", "amount_cents", "category")) \
         and (status != "paid" or bool(row["payment_method"]))
     reviewed = was_reviewed and complete
+    yearlock.check_expense(conn, row, {"status": status})
     notes = _append_note(row["notes"], f"Verwerfen aufgehoben am {format_date(today)}: {reason}")
     with conn:
         cur = conn.execute("UPDATE expenses SET status = ?, notes = ?, reviewed = ?, updated_at = ?"

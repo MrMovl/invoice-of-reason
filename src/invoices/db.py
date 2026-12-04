@@ -449,6 +449,102 @@ MIGRATIONS: list[tuple[str, str | Callable[[sqlite3.Connection], None]]] = [
         END;
         """,
     ),
+    (
+        "locked years: an EÜR once filed is not changed by accident",
+        # GOBD.md item 12. A new append-only, hash-chained table: no existing row, hash or trigger
+        # changes. A year is locked while its newest row says 'lock'; unlocking and locking again
+        # are further rows, each with a reason. The triggers refuse what yearlock.py refuses first
+        # with a readable message: a change of the figures of a locked year (receipts and refunds by
+        # payment date, expenses by booking date, § 13b purchases by their date) and new documents
+        # dated into it. Written out literally, so that this applied entry never changes.
+        """
+        CREATE TABLE locked_years (
+            id          INTEGER PRIMARY KEY,
+            year        TEXT NOT NULL CHECK (length(year) = 4 AND year GLOB '[0-9][0-9][0-9][0-9]'),
+            action      TEXT NOT NULL CHECK (action IN ('lock', 'unlock')),
+            reason      TEXT NOT NULL CHECK (trim(reason) != ''),
+            filed_on    TEXT,                       -- ISO date the EÜR was filed, optional
+            at          TEXT NOT NULL,
+            hash        TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX idx_locked_years_year ON locked_years(year);
+        CREATE TRIGGER locked_years_append_only_update BEFORE UPDATE ON locked_years
+        BEGIN SELECT RAISE(ABORT, 'year locks are append-only'); END;
+        CREATE TRIGGER locked_years_append_only_delete BEFORE DELETE ON locked_years
+        BEGIN SELECT RAISE(ABORT, 'year locks are append-only'); END;
+        CREATE TRIGGER locked_years_alternate
+        BEFORE INSERT ON locked_years
+        WHEN NEW.action = COALESCE(
+            (SELECT action FROM locked_years WHERE year = NEW.year ORDER BY id DESC LIMIT 1), 'unlock')
+        BEGIN
+            SELECT RAISE(ABORT, 'a year is locked and unlocked in turn');
+        END;
+
+        CREATE TRIGGER invoices_locked_year_insert
+        BEFORE INSERT ON invoices
+        WHEN (SELECT action FROM locked_years WHERE year = substr(NEW.issue_date, 1, 4) ORDER BY id DESC LIMIT 1) = 'lock'
+            OR (NEW.paid_date IS NOT NULL AND (SELECT action FROM locked_years WHERE year = substr(NEW.paid_date, 1, 4) ORDER BY id DESC LIMIT 1) = 'lock')
+        BEGIN
+            SELECT RAISE(ABORT, 'the year is locked');
+        END;
+        CREATE TRIGGER invoices_locked_year_update
+        BEFORE UPDATE OF status, paid_date, payment_method ON invoices
+        WHEN (OLD.paid_date IS NOT NEW.paid_date OR OLD.payment_method IS NOT NEW.payment_method
+            OR (OLD.paid_date IS NOT NULL AND ((OLD.kind = '' AND OLD.status IN ('paid', 'cancelled'))
+                OR (OLD.kind = 'cancellation' AND OLD.status = 'paid')))
+               IS NOT (NEW.paid_date IS NOT NULL AND ((NEW.kind = '' AND NEW.status IN ('paid', 'cancelled'))
+                OR (NEW.kind = 'cancellation' AND NEW.status = 'paid'))))
+            AND ((OLD.paid_date IS NOT NULL AND (SELECT action FROM locked_years WHERE year = substr(OLD.paid_date, 1, 4) ORDER BY id DESC LIMIT 1) = 'lock')
+              OR (NEW.paid_date IS NOT NULL AND (SELECT action FROM locked_years WHERE year = substr(NEW.paid_date, 1, 4) ORDER BY id DESC LIMIT 1) = 'lock'))
+        BEGIN
+            SELECT RAISE(ABORT, 'the year is locked');
+        END;
+
+        CREATE TRIGGER expenses_locked_year_insert
+        BEFORE INSERT ON expenses
+        WHEN (NEW.status = 'paid' AND (SELECT action FROM locked_years WHERE year = substr(COALESCE(NEW.paid_date, NEW.expense_date, substr(NEW.created_at, 1, 10)), 1, 4) ORDER BY id DESC LIMIT 1) = 'lock')
+            OR (NEW.reverse_charge = '13b' AND NEW.status != 'void' AND (SELECT action FROM locked_years WHERE year = substr(COALESCE(NEW.expense_date, NEW.paid_date, substr(NEW.created_at, 1, 10)), 1, 4) ORDER BY id DESC LIMIT 1) = 'lock')
+        BEGIN
+            SELECT RAISE(ABORT, 'the year is locked');
+        END;
+        CREATE TRIGGER expenses_locked_year_booking
+        BEFORE UPDATE OF vendor, invoice_number, expense_date, amount_cents, category, status, paid_date, payment_method, reverse_charge, treatment, business_percent ON expenses
+        WHEN (OLD.vendor IS NOT NEW.vendor
+            OR OLD.invoice_number IS NOT NEW.invoice_number
+            OR OLD.expense_date IS NOT NEW.expense_date
+            OR OLD.amount_cents IS NOT NEW.amount_cents
+            OR OLD.category IS NOT NEW.category
+            OR OLD.status IS NOT NEW.status
+            OR OLD.paid_date IS NOT NEW.paid_date
+            OR OLD.payment_method IS NOT NEW.payment_method
+            OR OLD.reverse_charge IS NOT NEW.reverse_charge
+            OR OLD.treatment IS NOT NEW.treatment
+            OR OLD.business_percent IS NOT NEW.business_percent)
+            AND ((OLD.status = 'paid' AND (SELECT action FROM locked_years WHERE year = substr(COALESCE(OLD.paid_date, OLD.expense_date, substr(OLD.created_at, 1, 10)), 1, 4) ORDER BY id DESC LIMIT 1) = 'lock')
+              OR (NEW.status = 'paid' AND (SELECT action FROM locked_years WHERE year = substr(COALESCE(NEW.paid_date, NEW.expense_date, substr(NEW.created_at, 1, 10)), 1, 4) ORDER BY id DESC LIMIT 1) = 'lock'))
+        BEGIN
+            SELECT RAISE(ABORT, 'the year is locked');
+        END;
+        CREATE TRIGGER expenses_locked_year_reverse_charge
+        BEFORE UPDATE OF expense_date, paid_date, amount_cents, status, reverse_charge ON expenses
+        WHEN ((OLD.reverse_charge = '13b' AND OLD.status != 'void')
+                IS NOT (NEW.reverse_charge = '13b' AND NEW.status != 'void')
+              OR substr(COALESCE(OLD.expense_date, OLD.paid_date, substr(OLD.created_at, 1, 10)), 1, 4) IS NOT substr(COALESCE(NEW.expense_date, NEW.paid_date, substr(NEW.created_at, 1, 10)), 1, 4)
+              OR OLD.amount_cents IS NOT NEW.amount_cents)
+            AND ((OLD.reverse_charge = '13b' AND OLD.status != 'void' AND (SELECT action FROM locked_years WHERE year = substr(COALESCE(OLD.expense_date, OLD.paid_date, substr(OLD.created_at, 1, 10)), 1, 4) ORDER BY id DESC LIMIT 1) = 'lock')
+              OR (NEW.reverse_charge = '13b' AND NEW.status != 'void' AND (SELECT action FROM locked_years WHERE year = substr(COALESCE(NEW.expense_date, NEW.paid_date, substr(NEW.created_at, 1, 10)), 1, 4) ORDER BY id DESC LIMIT 1) = 'lock'))
+        BEGIN
+            SELECT RAISE(ABORT, 'the year is locked');
+        END;
+
+        CREATE TRIGGER external_receipts_locked_year
+        BEFORE INSERT ON external_receipts
+        WHEN (SELECT action FROM locked_years WHERE year = substr(NEW.received_on, 1, 4) ORDER BY id DESC LIMIT 1) = 'lock'
+        BEGIN
+            SELECT RAISE(ABORT, 'the year is locked');
+        END;
+        """,
+    ),
 ]
 
 
@@ -533,7 +629,7 @@ def _statements(sql: str) -> list[str]:
 # to NULL or '' therefore leave existing hashes valid; other defaults need a re-seal migration.
 
 CHAINED_TABLES = ("events", "expense_events", "system_events", "control_runs", "external_receipts",
-                  "quote_events")
+                  "quote_events", "locked_years")
 RECORD_OF = {"events": ("invoices", "invoice_id"), "expense_events": ("expenses", "expense_id"),
              "quote_events": ("quotes", "quote_id")}
 UNHASHED_RECORD_COLUMNS = ("updated_at",)
@@ -671,6 +767,9 @@ def last_system_event(conn: sqlite3.Connection, action: str):
 def add_external_receipt(conn: sqlite3.Connection, received_on: str, amount_cents: int,
                          source: str, note: str = "") -> None:
     """Append a receipt earned outside this tool; corrections are counter-entries."""
+    from . import yearlock
+
+    yearlock.check_receipt(conn, datetime.fromisoformat(received_on).date())
     with conn:
         _append(conn, "external_receipts", {"received_on": received_on, "amount_cents": amount_cents,
                                             "source": source, "note": note, "created_at": now_iso()})
