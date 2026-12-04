@@ -102,6 +102,8 @@ Technische Details zu Befehlen: `README.md`, `docs/BACKUP.md`, `docs/EXPORT.md` 
   4. Nach dem Ende der Prüfung den Zugang widerrufen (Seite „Prüferzugänge“ oder
      `invoices auditor-revoke NAME --reason "Prüfung beendet"`). Spätestens am Tag nach „Gültig
      bis“ sperrt das Programm ihn von selbst. Eine laufende Sitzung endet mit der nächsten Anfrage.
+     Abmelden allein genügt nicht: Die Sitzung ist ein signiertes Cookie und bliebe als Kopie bis
+     zum Widerruf oder Ablauf gültig (Teil 3.9).
   5. Anlegen, Widerruf und Ablauf stehen im Verlauf der Prüferzugänge, jede Anmeldung des Prüfers
      im Anmeldeprotokoll (Konto und Rolle `auditor`). Prüfung und Zugang in Teil 6 vermerken.
 - **Z2, mittelbarer Zugriff (Rz. 166 in der Fassung vom 14.07.2025):** Der Unternehmer wertet die

@@ -54,7 +54,7 @@ def data(app):
     }
     review(conn, ids["exp25"])
     review(conn, ids["exp26"], vendor="Werkzeughandel Süd", invoice_number="W-2026-7", expense_date="2026-02-03",
-           paid_date="2026-02-05")
+           paid_date="2026-02-05", category="Werkzeug")
     conn.close()
     return ids
 
@@ -91,7 +91,9 @@ def test_every_endpoint_is_allowlisted_or_refused(app, auditor_client, data):
     s = app.config["SETTINGS"]
     name = export.create_export(s, "2025").name
     endpoints = {rule.endpoint for rule in app.url_map.iter_rules()}
-    assert web.AUDITOR_ENDPOINTS <= endpoints and web.AUDITOR_POST_ENDPOINTS <= endpoints
+    # Every endpoint is classified: a new route that is in none of the sets fails here.
+    assert web.AUDITOR_ENDPOINTS | web.AUDITOR_POST_ENDPOINTS | web.OWNER_ONLY == endpoints
+    assert not web.OWNER_ONLY & (web.AUDITOR_ENDPOINTS | web.AUDITOR_POST_ENDPOINTS)
     values = {"invoice_id": data["inv25"], "quote_id": data["q25"], "expense_id": data["exp25"], "year": "2025",
               "key": next(iter(euer.load()["keys"])), "name": name, "filename": "style.css", "username": AUDITOR}
     csrf = csrf_from(auditor_client.get("/invoices?year=2025").get_data(as_text=True))
@@ -105,7 +107,7 @@ def test_every_endpoint_is_allowlisted_or_refused(app, auditor_client, data):
             resp = auditor_client.open(url, method=method, data={"csrf_token": csrf, "year": "2025"})
             where = f"{method} {url} ({rule.endpoint})"
             if method == "GET" and rule.endpoint in web.AUDITOR_ENDPOINTS:
-                assert resp.status_code != 403, where
+                assert resp.status_code in (200, 302), where
             else:
                 assert resp.status_code == 403, where
             checked += 1
@@ -211,6 +213,72 @@ def test_auditor_of_all_years_sees_everything_read_only(app, client, data):
     assert client.post(f"/invoices/{data['inv26']}/notes", data={"csrf_token": csrf, "notes": "x"}).status_code == 403
 
 
+def test_related_records_outside_the_audited_years_show_only_their_number(app, client, data):
+    from invoices import quotes as quotes_module
+    from tests.test_year_lock import cancel
+
+    s = app.config["SETTINGS"]
+    conn = conn_of(app)
+    quotes_module.set_status(conn, data["q25"], "accepted")
+    from_quote = issue(s, conn, number="2026-002", issue_date="2026-04-07", from_quote=str(data["q25"]),
+                       amount="1234,56")
+    storno = cancel(s, conn, data["inv25"], date(2026, 1, 12))
+    storno_number = conn.execute("SELECT number FROM invoices WHERE id = ?", (storno,)).fetchone()[0]
+    conn.close()
+    assert login(client, AUDITOR, make_auditor(app)).status_code == 302
+    quote = client.get(f"/quotes/{data['q25']}").get_data(as_text=True)
+    assert "Rechnung 2026-002 aus diesem Angebot erstellt (außerhalb der Prüfungsjahre)" in quote
+    assert "1.234,56" not in quote and "07.04.2026" not in quote and f"/invoices/{from_quote}" not in quote
+    invoice = client.get(f"/invoices/{data['inv25']}").get_data(as_text=True)
+    assert f"Storniert durch die Stornorechnung {storno_number} (außerhalb der Prüfungsjahre)" in invoice
+    assert f"/invoices/{storno}" not in invoice
+    assert client.get(f"/invoices/{storno}").status_code == 404
+
+
+def test_counts_and_categories_stay_within_the_audited_years(app, client, data):
+    s = app.config["SETTINGS"]
+    conn = conn_of(app)
+    upload(s, conn)  # unreviewed, uploaded now (2026)
+    conn.close()
+    assert login(client, AUDITOR, make_auditor(app)).status_code == 302
+    assert "Belege zu prüfen" not in client.get("/invoices?year=2025").get_data(as_text=True)
+    for url in ("/expenses?year=2025", f"/expenses/{data['exp25']}"):
+        assert "Werkzeug" not in client.get(url).get_data(as_text=True), url
+
+
+def test_a_yearly_export_holds_nothing_of_other_years(app, client, data):
+    """The reviewer's probe: a 2025-only auditor downloads the 2025 export; no CSV row belongs to 2026."""
+    import csv
+    import io
+
+    from invoices import db as dbm
+
+    s = app.config["SETTINGS"]
+    conn = conn_of(app)
+    dbm.add_external_receipt(conn, "2025-08-01", 5000, "PV-Einspeisung")
+    dbm.add_external_receipt(conn, "2026-03-01", 7000, "Marktplatz 2026")
+    conn.close()
+    name = export.create_export(s, "2025").name
+    assert login(client, AUDITOR, make_auditor(app)).status_code == 302
+    resp = client.get(f"/kontrollprotokoll/exporte/{name}")
+    assert resp.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(resp.data)) as zf:
+        tables = {n[:-4]: list(csv.DictReader(io.StringIO(zf.read(n).decode()), delimiter=";"))
+                  for n in zf.namelist() if n.endswith(".csv")}
+    assert [r["source"] for r in tables["external_receipts"]] == ["PV-Einspeisung"]
+    # Everything here was logged now, in 2026: none of it belongs into the 2025 export, nor the sender
+    # configuration with its bank data in system_events.
+    for table in ("system_events", "control_runs", "locked_years"):
+        assert tables[table] == [], table
+    assert [r["number"] for r in tables["invoices"]] == ["2025-001"]
+    assert [r["number"] for r in tables["quotes"]] == ["A-2025-001"]
+    assert {r["vendor"] for r in tables["expenses"]} == {"Hetzner Online GmbH"}
+    dated = {"invoices": "issue_date", "quotes": "issue_date", "external_receipts": "received_on",
+             "expenses": "paid_date"}
+    for table, column in dated.items():
+        assert all(r[column].startswith("2025") for r in tables[table]), table
+
+
 # ── Login, expiry, revocation ─────────────────────────────────────────────
 
 
@@ -263,6 +331,11 @@ def test_revoked_account_ends_its_session_and_cannot_log_in(app, client, data, c
     resp = login(client, AUDITOR, password)
     assert resp.status_code == 403 and "Prüferzugang widerrufen" in resp.get_data(as_text=True)
     assert capsys.readouterr().out == ""  # the right password is no guess: no fail2ban line
+    for _ in range(auth.MAX_FAILURES - 1):
+        assert login(client, AUDITOR, password).status_code == 403
+    # It still counts toward the lockout, so it cannot drive unlimited password checks.
+    assert login(client, AUDITOR, password).status_code == 429
+    assert capsys.readouterr().out == ""
     events = [(r["event"], r["detail"]) for r in login_rows(app)]
     assert ("session_ended", "Prüferzugang widerrufen") in events
     assert ("login_failed", "Prüferzugang widerrufen") in events
@@ -453,6 +526,14 @@ def test_cli_creates_lists_and_revokes(env, capsys):
     capsys.readouterr()
     assert cli.main(["auditors"]) == 0
     assert f"{AUDITOR}: widerrufen seit" in capsys.readouterr().out
+
+
+def test_cli_refuses_without_the_owner_name(env, monkeypatch, capsys):
+    monkeypatch.delenv("INVOICES_USERNAME")
+    assert cli.main(["auditor-create", AUDITOR, "--until", TODAY.isoformat()]) == 1
+    assert "INVOICES_USERNAME" in capsys.readouterr().err
+    monkeypatch.setenv("INVOICES_USERNAME", " ")
+    assert cli.main(["auditor-create", AUDITOR, "--until", TODAY.isoformat()]) == 1
 
 
 def test_owner_page_creates_shows_the_password_once_and_revokes(app, logged_in):

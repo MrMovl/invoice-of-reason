@@ -556,7 +556,9 @@ die Rolle steht in der signierten Sitzung.
 `web.quote_detail`, `web.quote_pdf`, `web.expense_list`, `web.expense_detail`, `web.expense_file`,
 `web.external_receipts`, `web.year_list`, `web.year_euer`, `web.year_euer_line`, `web.control_log`
 (Kontrollprotokoll) und `web.audit_export_download` (Herunterladen eines vorhandenen Exports).
-Jeder dieser Endpunkte schreibt nichts: weder in die Datenbank noch in eine Datei. Bewusst nicht
+Jeder dieser Endpunkte schreibt nichts: weder in die Datenbank noch in eine Datei. Alle übrigen
+Endpunkte stehen in `web.OWNER_ONLY`; der Test verlangt, dass jeder Endpunkt in genau einer der
+Listen steht. Bewusst nicht
 freigegeben sind auch lesende Seiten mit Nebenwirkung oder ohne Bezug zur Prüfung: das
 Anmeldeprotokoll (das Öffnen schreibt offene Sammeleinträge), die Backups-Seite und Sicherungen,
 das Erzeugen eines Exports (schreibt eine Datei und einen Eintrag im Kontrollprotokoll), die
@@ -589,13 +591,30 @@ oder mit einem anderen leitet das Programm auf das neueste Prüfungsjahr um), da
 der Seite innerhalb der Prüfung bleibt. „Jahre“ und „Anlage EÜR“ zeigen nur Prüfungsjahre, die
 Lückenanalyse der Nummernkreise nur deren Nummernkreise. Hinweise, die Datensätze beliebiger Jahre
 nennen (Zahlungseingang einer stornierten Rechnung fehlt, eigene Rechnung als Beleg erfasst) und
-die Umsatzgrenzen des laufenden Jahres sieht ein Prüfer mit Prüfungsjahren nicht. Das
+die Umsatzgrenzen des laufenden Jahres sieht ein Prüfer mit Prüfungsjahren nicht. Die Zahl der
+noch zu prüfenden Belege und die Kategorien (Filter, Auswahlliste) beziehen sich nur auf Belege
+der Prüfungsjahre. Die Anlage EÜR eines Prüfungsjahres entscheidet über Zeile 12 (§ 19 UStG)
+anhand des Umsatzes des Vorjahres; dieser fließt nur als Ergebnis (Kleinunternehmerregelung
+gilt oder entfällt) in die Seite ein, Datensätze des Vorjahres zeigt sie nicht. Das
 Kontrollprotokoll ist nicht nach Jahren getrennt und wird ganz gezeigt; es enthält keine
 Geschäftsvorfälle. Verweise auf einen verknüpften Datensatz außerhalb (Stornorechnung eines
-späteren Jahres, Rechnung aus einem Angebot) nennen dessen Nummer, die Seite selbst bleibt
-gesperrt.
+späteren Jahres, Rechnung aus einem Angebot) nennen nur dessen Nummer mit dem Zusatz „außerhalb
+der Prüfungsjahre“, ohne Datum, Betrag, Status und Link; die Seite selbst bleibt gesperrt.
+
+**Sitzungen.** Die Sitzung ist ein signiertes Cookie (12 Stunden), kein Eintrag auf dem Server. Ein
+kopiertes Cookie bleibt deshalb auch nach der Abmeldung gültig, bis es abläuft oder der Zugang
+widerrufen wird oder abläuft: Erst dann prüft das Programm bei jeder Anfrage, dass der Zugang noch
+aktiv ist, und beendet die Sitzung. Für einen Prüferzugang heißt das: nach der Prüfung widerrufen,
+nicht nur abmelden (Teil 4.6). Ein Anmeldeversuch mit dem richtigen Passwort eines beendeten Zugangs
+zählt für die Sperre nach 5 Fehlversuchen mit (ohne Zeile für fail2ban), so dass er keine
+unbegrenzten Passwortprüfungen auslösen kann.
 
 **Datenexport (Z3) für den Prüfer.** Der Prüfer kann keinen Export erzeugen, weil das eine Datei und
 einen Eintrag im Kontrollprotokoll schreibt. Er kann die vom Unternehmer erzeugten Exporte auf der
 Seite „Kontrollprotokoll“ herunterladen, mit Prüfungsjahren nur die Jahresexporte dieser Jahre
-(`gobd-export-<Jahr>-…zip`), nicht den Export aller Jahre.
+(`gobd-export-<Jahr>-…zip`), nicht den Export aller Jahre. Ein Jahresexport enthält nur Daten
+dieses Jahres, auch in den Protokollen: außerhalb erfasste Umsätze nach Datum des Zahlungseingangs,
+die Jahressperre nach Jahr, System- und Kontrollprotokoll nach dem Jahr ihres Zeitpunkts (UTC).
+Damit enthält er insbesondere keine späteren Änderungen der Absenderdaten aus `system_events`.
+Diese Protokolle sind im Jahresexport Ausschnitte ihrer Hash-Kette (Erläuterung in `README.txt`
+des Exports, `docs/EXPORT.md`).
