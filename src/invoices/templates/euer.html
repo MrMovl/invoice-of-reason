@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Anlage EÜR {{ r.year }}{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('web.year_list') }}">← Jahre</a></p>
+<h1>Anlage EÜR {{ r.year }}</h1>
+
+{% if state and state.action == 'lock' %}<p><span class="badge badge-locked">Abgeschlossen</span>{% if state.filed_on %} <small>EÜR abgegeben am {{ state.filed_on|de_date }}</small>{% endif %}</p>{% endif %}
+
+{% if r.form %}
+<p class="lede">Die Zahlen des Jahres nach den Zeilen des Vordrucks Anlage EÜR {{ r.year }}: Betrag je Zeile zum Übertragen, mit den Belegen dahinter. Nur Zeilen mit Buchungen werden gezeigt. Quelle der Zeilen: <a href="{{ r.form.url }}" rel="noopener noreferrer">{{ r.form.source }}</a>. Zuordnung Version {{ r.mapping_version }}.</p>
+{% else %}
+<p class="flash flash-error" role="alert">Für {{ r.year }} ist im Programm keine Zuordnung zum Vordruck Anlage EÜR {{ r.year }} hinterlegt. Die Zeilennummern ändern sich zwischen den Jahren; deshalb werden keine Nummern eines anderen Jahres verwendet. Unten stehen die Beträge nur nach Bereichen, ohne Zeilennummer.</p>
+{% endif %}
+
+{% if r.small_business_lost %}
+<p class="flash flash-error" role="alert"><strong>Kleinunternehmerregelung entfallen</strong> ({{ r.small_business_lost }}): Die Betriebseinnahmen gehören in die Zeilen 15–17 statt in Zeile 12, teils mit Umsatzsteuer, die das Programm nicht berechnet. Zeile 12 wird deshalb nicht gefüllt; die Einnahmen stehen unten ohne Zeilennummer. Mit dem Steuerberater klären.</p>
+{% endif %}
+
+{% for hint in r.hints %}
+<p class="flash flash-warn" role="status">{{ hint }}</p>
+{% endfor %}
+
+{% if r.problems %}
+<p class="flash flash-error" role="alert">Die Zeilen stimmen nicht mit der Übersicht überein: {{ r.problems|join('; ') }}. Nicht übertragen; bitte melden.</p>
+{% else %}
+<p class="flash flash-ok" role="status">Stimmt mit der Übersicht überein: Die Zeilen ergeben Einnahmen {{ r.total(income)|eur }} und Ausgaben {{ r.total(expense)|eur }}, Überschuss vor AfA {{ r.cash.surplus_before_afa|eur }}.</p>
+{% endif %}
+
+{% if r.unmapped %}
+<p class="flash flash-warn" role="status">Nicht zugeordnete Kategorien: {{ r.unmapped|join(', ') }}. Ihre Belege stehen in {% if fallback.number is not none %}Zeile {{ fallback.number }} {% endif %}„{{ fallback.text }}“ und sind dort markiert. Prüfen, ob eine andere Zeile passt (Teil 2.14 der Verfahrensdokumentation).</p>
+{% endif %}
+
+{% for side, title in ((income, 'Betriebseinnahmen'), (expense, 'Betriebsausgaben')) %}
+<section class="cash" aria-labelledby="euer-{{ side }}">
+  <h2 id="euer-{{ side }}">{{ title }}</h2>
+  {% set lines = r.side(side) %}
+  {% if lines %}
+  <div class="table-wrap card">
+  <table>
+    <thead><tr><th class="num">Zeile</th><th>Text auf dem Vordruck</th><th class="num">Betrag</th><th class="num">Belege</th><th><span class="sr-only">Belege anzeigen</span></th></tr></thead>
+    <tbody>
+    {% for l in lines %}
+      <tr>
+        <td class="num">{% if l.line.number is not none %}<strong>{{ l.line.number }}</strong>{% else %}–{% endif %}</td>
+        <td>{{ l.line.text }}{% if l.fallback_count %} <span class="badge badge-overdue">{{ l.fallback_count }} nicht zugeordnet</span>{% endif %}</td>
+        <td class="num {{ 'negative' if l.cents < 0 }}">{{ l.cents|eur }}</td>
+        <td class="num">{{ l.count }}</td>
+        <td><a href="{{ url_for('web.year_euer_line', year=r.year, key=l.line.key) }}">Belege</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+    <tfoot><tr><th></th><th>Summe aus dem Programm{% if r.form %} <small>(Zeile {{ r.form.income_sum_line if side == income else r.form.expense_sum_line }} des Vordrucks umfasst auch Beträge, die nicht hier gebucht sind)</small>{% endif %}</th><th class="num">{{ r.total(side)|eur }}</th><th></th><th></th></tr></tfoot>
+  </table>
+  </div>
+  {% else %}
+  <p class="hint">Keine Buchungen.</p>
+  {% endif %}
+</section>
+{% endfor %}
+
+<section class="cash" aria-labelledby="euer-notes">
+  <h2 id="euer-notes">Nicht in den Zeilen oben</h2>
+  <ul>
+    <li><strong>Erstattungen:</strong> bezahlte Stornorechnungen mindern die Einnahmen ihres Zahlungsjahres {{ ('in Zeile ' ~ r.form.lines.kleinunternehmer.line) if r.form and not r.small_business_lost else 'in der Einnahmenzeile' }}; sie stehen dort mit negativem Betrag unter den Belegen.</li>
+    {% if r.form %}<li><strong>Zeile {{ r.form.davon_line }}</strong> („davon nicht steuerbare Umsätze …“) füllt das Programm nicht aus: Ob darunter nicht steuerbare Umsätze sind, etwa Leistungen an Unternehmer im Ausland, entscheidet der Unternehmer.</li>{% endif %}
+    <li><strong>Anlagegüter:</strong> {{ r.notes.assets_count }} Beleg(e), betrieblicher Anteil der Anschaffungskosten {{ r.notes.assets_cents|eur }}. Keine Betriebsausgabe des Jahres; die AfA wird außerhalb des Programms berechnet und über die Anlage AVEÜR in {% if r.form %}den Zeilen {{ r.form.afa_lines }}{% else %}die AfA-Zeilen{% endif %} eingetragen. <a href="{{ url_for('web.expense_list', year=r.year, asset=1) }}">Anlagegüter {{ r.year }}</a></li>
+    <li><strong>Privatanteil gemischter Belege:</strong> {{ r.notes.private_cents|eur }} aus {{ r.notes.mixed_count }} Beleg(en) mit betrieblichem Anteil unter 100 %. In den Zeilen steht nur der betriebliche Anteil.</li>
+    <li><strong>§ 13b UStG:</strong> Bemessungsgrundlage {{ r.notes.reverse_charge.base|eur }} aus {{ r.notes.reverse_charge.count }} Beleg(en) (nach Rechnungsdatum). Die Eingangsleistungen selbst stehen mit ihrem Betrag in der Zeile ihrer Kategorie. Die an das Finanzamt gezahlte Steuer ist erst mit der Zahlung eine Betriebsausgabe: als Beleg mit der Kategorie „Umsatzsteuer“ erfassen, dann steht sie in {% if r.form %}Zeile {{ r.form.lines.umsatzsteuer.line }}{% else %}der Zeile für an das Finanzamt gezahlte Umsatzsteuer{% endif %}.</li>
+    <li><strong>Umsätze außerhalb des Programms:</strong> {{ r.notes.external_cents|eur }} aus {{ r.notes.external_count }} Eintrag/Einträgen unter „Extern“. Sie zählen nur für die Umsatzgrenzen und sind in keiner Zeile enthalten; ihre Einnahmen und Ausgaben kommen aus den Aufzeichnungen dieser Tätigkeiten (Teil 6).</li>
+  </ul>
+</section>
+{% endblock %}

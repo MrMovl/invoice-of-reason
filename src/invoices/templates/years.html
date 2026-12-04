@@ -11,7 +11,7 @@
   <tbody>
   {% for r in rows %}
     <tr>
-      <td><a href="{{ url_for('web.invoice_list', year=r.year) }}"><strong>{{ r.year }}</strong></a></td>
+      <td><a href="{{ url_for('web.invoice_list', year=r.year) }}"><strong>{{ r.year }}</strong></a><br><small><a href="{{ url_for('web.year_euer', year=r.year) }}">Anlage EÜR</a></small></td>
       <td>
         {% if r.state and r.state.action == 'lock' %}
           <span class="badge badge-locked">Abgeschlossen</span>
@@ -60,7 +60,7 @@
   </tbody>
 </table>
 </div>
-<p class="hint">Einnahmen abzüglich Erstattungen und Ausgaben nach Zahlungsdatum, wie in der Übersicht im Archiv. Das laufende Jahr kann erst nach seinem Ende abgeschlossen werden.</p>
+<p class="hint">Einnahmen abzüglich Erstattungen und Ausgaben nach Zahlungsdatum, wie in der Übersicht im Archiv. Das laufende Jahr kann erst nach seinem Ende abgeschlossen werden. „Anlage EÜR“ zeigt die Zahlen eines Jahres nach den Zeilen des Vordrucks, mit den Belegen je Zeile.</p>
 
 {% if history %}
 <section class="cash" aria-labelledby="lock-log">

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Anlage EÜR {{ year }}, {{ line.label }}{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('web.year_euer', year=year) }}">← Anlage EÜR {{ year }}</a></p>
+<h1>{% if line.number is not none %}Zeile {{ line.number }}: {% endif %}{{ line.text }}</h1>
+<p class="lede">Belege, die {{ year }} in diese Zeile eingehen, mit dem Betrag, der jeweils zählt: bei Rechnungen der Zahlungseingang, bei Stornorechnungen die Erstattung, bei Ausgaben der betriebliche Anteil. Zuordnung Version {{ mapping_version }}.</p>
+{% if docs %}
+<div class="table-wrap card">
+<table>
+  <thead><tr><th>Gezahlt am</th><th>Beleg</th><th>Kategorie</th><th class="num">Betrag des Belegs</th><th class="num">Zählt</th></tr></thead>
+  <tbody>
+  {% for d in docs %}
+    <tr>
+      <td>{{ d.day|de_date }}</td>
+      <td><a href="{{ url_for('web.invoice_detail', invoice_id=d.id) if d.source == 'invoices' else url_for('web.expense_detail', expense_id=d.id) }}">{{ d.label }}</a>{% if d.source == 'expenses' %} <small>(Beleg {{ d.id }})</small>{% endif %}</td>
+      <td>{{ d.category }}{% if d.fallback %} <span class="badge badge-overdue">nicht zugeordnet</span>{% endif %}</td>
+      <td class="num">{{ d.paid_cents|eur }}</td>
+      <td class="num {{ 'negative' if d.cents < 0 }}">{{ d.cents|eur }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+  <tfoot><tr><th></th><th>{{ docs|length }} Beleg(e)</th><th></th><th></th><th class="num">{{ total|eur }}</th></tr></tfoot>
+</table>
+</div>
+{% else %}
+<p class="hint">Keine Belege in dieser Zeile.</p>
+{% endif %}
+{% endblock %}

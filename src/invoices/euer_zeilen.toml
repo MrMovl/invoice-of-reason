@@ -1,0 +1,164 @@
+# Lines of the Anlage EÜR per form year, and which expense category goes into which line
+# (docs/GOBD.md item 13, GoBD Rz. 97). Read by euer.py; documented in
+# docs/verfahrensdokumentation/3-technik.md, section 3.8.
+#
+# Public form data, no business data. Every line number and text below was checked against the
+# official BMF form named under [forms.<year>]; a line that could not be checked is left out, never
+# guessed. Raise `version` with every change: the page and the export name it.
+
+version = "2026-12-2"
+
+# What the program decides without a category.
+[rules]
+income = "kleinunternehmer"       # receipts of invoices (§ 19 UStG, no taxable receipts)
+refunds = "kleinunternehmer"      # paid Stornorechnungen lower the receipts of their year
+fallback = "uebrige"              # an expense category not listed under [categories]
+
+# Line keys: stable names, independent of the form year. side = income or expense.
+[keys.kleinunternehmer]
+side = "income"
+label = "Betriebseinnahmen als Kleinunternehmer (§ 19 UStG)"
+
+[keys.waren]
+side = "expense"
+label = "Waren, Rohstoffe und Hilfsstoffe"
+
+[keys.fremdleistungen]
+side = "expense"
+label = "Bezogene Fremdleistungen"
+
+[keys.gwg]
+side = "expense"
+label = "Geringwertige Wirtschaftsgüter"
+
+[keys.telekommunikation]
+side = "expense"
+label = "Telekommunikation"
+
+[keys.reisenebenkosten]
+side = "expense"
+label = "Übernachtungs- und Reisenebenkosten"
+
+[keys.fortbildung]
+side = "expense"
+label = "Fortbildungskosten"
+
+[keys.beratung]
+side = "expense"
+label = "Rechts- und Steuerberatung, Buchführung"
+
+[keys.beitraege]
+side = "expense"
+label = "Beiträge, Gebühren, Abgaben und Versicherungen"
+
+[keys.edv]
+side = "expense"
+label = "Laufende EDV-Kosten"
+
+[keys.arbeitsmittel]
+side = "expense"
+label = "Arbeitsmittel"
+
+[keys.werbekosten]
+side = "expense"
+label = "Werbekosten"
+
+[keys.umsatzsteuer]
+side = "expense"
+label = "An das Finanzamt gezahlte Umsatzsteuer"
+
+[keys.uebrige]
+side = "expense"
+label = "Übrige unbeschränkt abziehbare Betriebsausgaben"
+
+# Expense category (lower case, single spaces; compared case-insensitively) -> line key. Only
+# categories with a clear line are listed; every other category goes to rules.fallback and is
+# marked as not assigned on the page and in the export. Open questions: docs/GOBD.md.
+[categories]
+"fremdleistungen" = "fremdleistungen"
+"freie mitarbeiter" = "fremdleistungen"
+"hardware" = "gwg"
+"gwg" = "gwg"
+"telekommunikation" = "telekommunikation"
+"telefon" = "telekommunikation"
+"internet" = "telekommunikation"
+"mobilfunk" = "telekommunikation"
+"übernachtung" = "reisenebenkosten"
+"hotel" = "reisenebenkosten"
+"fortbildung" = "fortbildung"
+"weiterbildung" = "fortbildung"
+"steuerberatung" = "beratung"
+"rechtsberatung" = "beratung"
+"buchführung" = "beratung"
+"versicherung" = "beitraege"
+"versicherungen" = "beitraege"
+"beiträge" = "beitraege"
+"hosting" = "edv"
+"edv" = "edv"
+"bürobedarf" = "arbeitsmittel"
+"büromaterial" = "arbeitsmittel"
+"porto" = "arbeitsmittel"
+"fachliteratur" = "arbeitsmittel"
+"werbung" = "werbekosten"
+"werbekosten" = "werbekosten"
+"umsatzsteuer" = "umsatzsteuer"
+"umsatzsteuer § 13b" = "umsatzsteuer"
+
+# ── Form 2025 ────────────────────────────────────────────────────────────
+# Source: BMF-Schreiben vom 29.08.2025 (IV C 6 - S 2142/00023/010/001), Vordrucke 2025AnlEÜR801
+# to 804 "August 2025" and Anleitung zur Anlage EÜR, August 2025:
+# https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Einkommensteuer/2025-08-29-anlage-EUER-2025.pdf?__blob=publicationFile&v=1
+[forms.2025]
+source = "BMF-Schreiben vom 29.08.2025, Vordruck Anlage EÜR 2025 (2025AnlEÜR801-804, August 2025)"
+url = "https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Einkommensteuer/2025-08-29-anlage-EUER-2025.pdf?__blob=publicationFile&v=1"
+# Lines the program fills in no figure for, shown as notes.
+davon_line = 13      # "davon nicht steuerbare Umsätze sowie Umsätze nach § 19 Abs. 2 ..."
+afa_lines = "31–33"  # AfA, übertragen aus der Anlage AVEÜR
+income_sum_line = 23
+expense_sum_line = 75
+
+[forms.2025.lines]
+kleinunternehmer = { line = 12, text = "Betriebseinnahmen als umsatzsteuerlicher Kleinunternehmer (nach § 19 Abs. 1 UStG) ohne Beträge laut Zeilen 18 bis 22" }
+waren = { line = 27, text = "Waren, Rohstoffe und Hilfsstoffe einschließlich der Nebenkosten" }
+fremdleistungen = { line = 29, text = "Bezogene Fremdleistungen" }
+gwg = { line = 36, text = "Aufwendungen für geringwertige Wirtschaftsgüter nach § 6 Abs. 2 EStG" }
+telekommunikation = { line = 43, text = "Aufwendungen für Telekommunikation (z. B. Telefon, Internet)" }
+reisenebenkosten = { line = 44, text = "Übernachtungs- und Reisenebenkosten bei Geschäftsreisen des Steuerpflichtigen" }
+fortbildung = { line = 45, text = "Fortbildungskosten (ohne Reisekosten)" }
+beratung = { line = 46, text = "Kosten für Rechts- und Steuerberatung, Buchführung" }
+beitraege = { line = 49, text = "Beiträge, Gebühren, Abgaben und Versicherungen (ohne solche für Gebäude und Kfz)" }
+edv = { line = 50, text = "Laufende EDV-Kosten (z. B. Beratung, Wartung, Reparatur)" }
+arbeitsmittel = { line = 51, text = "Arbeitsmittel (z. B. Bürobedarf, Porto, Fachliteratur)" }
+werbekosten = { line = 54, text = "Werbekosten (z. B. Inserate, Werbespots, Plakate)" }
+umsatzsteuer = { line = 58, text = "An das Finanzamt gezahlte und ggf. verrechnete Umsatzsteuer" }
+uebrige = { line = 60, text = "Übrige unbeschränkt abziehbare Betriebsausgaben" }
+
+# ── Form 2026 ────────────────────────────────────────────────────────────
+# Source: BMF-Schreiben vom 01.09.2026 (IV C 6 - S 2142/00024/010/001), Vordrucke 2026AnlEÜR801
+# to 804 "August 2026" and Anleitung zur Anlage EÜR, August 2026. Against 2025, a new line 27
+# moves "Waren" by two (27 to 29, behind the Übertrag in line 28) and every expense line from
+# "Bezogene Fremdleistungen" on by one; lines 12, 13 and 23 stay:
+# https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Einkommensteuer/2026-09-01-anlage-EUER-2026.pdf?__blob=publicationFile&v=4
+[forms.2026]
+source = "BMF-Schreiben vom 01.09.2026, Vordruck Anlage EÜR 2026 (2026AnlEÜR801-804, August 2026)"
+url = "https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Einkommensteuer/2026-09-01-anlage-EUER-2026.pdf?__blob=publicationFile&v=4"
+davon_line = 13
+afa_lines = "32–34"
+income_sum_line = 23
+expense_sum_line = 76
+
+[forms.2026.lines]
+kleinunternehmer = { line = 12, text = "Betriebseinnahmen als umsatzsteuerlicher Kleinunternehmer (nach § 19 Abs. 1 UStG) ohne Beträge laut Zeilen 18 bis 22" }
+waren = { line = 29, text = "Waren, Rohstoffe und Hilfsstoffe einschließlich der Nebenkosten" }
+fremdleistungen = { line = 30, text = "Bezogene Fremdleistungen" }
+gwg = { line = 37, text = "Aufwendungen für geringwertige Wirtschaftsgüter nach § 6 Abs. 2 EStG" }
+telekommunikation = { line = 44, text = "Aufwendungen für Telekommunikation (z. B. Telefon, Internet)" }
+reisenebenkosten = { line = 45, text = "Übernachtungs- und Reisenebenkosten bei Geschäftsreisen des Steuerpflichtigen" }
+fortbildung = { line = 46, text = "Fortbildungskosten (ohne Reisekosten)" }
+beratung = { line = 47, text = "Kosten für Rechts- und Steuerberatung, Buchführung" }
+beitraege = { line = 50, text = "Beiträge, Gebühren, Abgaben und Versicherungen (ohne solche für Gebäude und Kfz)" }
+edv = { line = 51, text = "Laufende EDV-Kosten (z. B. Beratung, Wartung, Reparatur)" }
+arbeitsmittel = { line = 52, text = "Arbeitsmittel (z. B. Bürobedarf, Porto, Fachliteratur)" }
+werbekosten = { line = 55, text = "Werbekosten (z. B. Inserate, Werbespots, Plakate)" }
+umsatzsteuer = { line = 59, text = "An das Finanzamt gezahlte und ggf. verrechnete Umsatzsteuer" }
+uebrige = { line = 61, text = "Übrige unbeschränkt abziehbare Betriebsausgaben" }

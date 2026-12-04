@@ -27,7 +27,7 @@ from flask import (
 )
 from markupsafe import Markup
 
-from . import archive, auth, backup, chain, db, einvoice, expenses, export, quotes, system, turnover, yearlock
+from . import archive, auth, backup, chain, db, einvoice, euer, expenses, export, quotes, system, turnover, yearlock
 from .config import ConfigError, load_sender
 from .pdf import LayoutOverflowError, format_amount, format_date
 
@@ -752,7 +752,7 @@ def expense_list():
                            dup=dup, own_invoices=expenses.own_invoice_findings(conn),
                            year_lock=_year_lock(conn, year),
                            rc_summary=expenses.reverse_charge_summary(
-                               conn, int(year) if re.fullmatch(r"\d{4}", year) else date.today().year))
+                               conn, int(year) if re.fullmatch(r"[0-9]{4}", year) else date.today().year))
 
 
 def _categories(conn) -> list[str]:
@@ -938,6 +938,37 @@ def year_list():
              "past": int(y) < this_year,
              "cash": expenses.cash_summary(conn, y)} for y in years]
     return render_template("years.html", rows=rows, history=yearlock.history(conn), today=date.today().isoformat())
+
+
+def _euer_year(year: str) -> str:
+    if not re.fullmatch(r"[0-9]{4}", year):
+        abort(404)
+    return year
+
+
+@bp.get("/jahre/<year>/euer")
+@auth.login_required
+def year_euer(year: str):
+    """The year's figures by the lines of the Anlage EÜR (docs/GOBD.md item 13)."""
+    conn = get_db()
+    result = euer.year_lines(conn, _euer_year(year), settings().founding_year)
+    return render_template("euer.html", r=result, state=yearlock.latest(conn).get(result.year),
+                           fallback=euer.form_line(euer.load()["rules"]["fallback"], result.form),
+                           income=euer.INCOME, expense=euer.EXPENSE)
+
+
+@bp.get("/jahre/<year>/euer/<key>")
+@auth.login_required
+def year_euer_line(year: str, key: str):
+    """The documents behind one line, with the amount each contributes."""
+    if key not in euer.load()["keys"]:
+        abort(404)
+    result = euer.year_lines(get_db(), _euer_year(year), settings().founding_year)
+    found = result.line(key)
+    line = found.line if found else euer.form_line(key, result.form)
+    docs = found.documents if found else []
+    return render_template("euer_line.html", year=result.year, line=line, docs=docs,
+                           total=sum(d.cents for d in docs), mapping_version=result.mapping_version)
 
 
 @bp.post("/jahre/abschliessen")
