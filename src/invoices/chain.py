@@ -15,6 +15,7 @@ TABLE_NAMES = {
     "external_receipts": "Umsätze außerhalb des Programms",
     "quote_events": "Angebotsverlauf",
     "locked_years": "Jahressperre (EÜR abgegeben)",
+    "login_events": "Anmeldeprotokoll",
 }
 # How a record is named in a finding: label and the column that identifies it.
 RECORD_LABELS = {"invoices": ("Rechnung", "number"), "expenses": ("Beleg", "id"), "quotes": ("Angebot", "number")}
