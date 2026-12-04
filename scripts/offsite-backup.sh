@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copy the finished backup tarballs off the server with restic (GoBD Rz. 103-106: the records
-# have to survive the loss of the machine). Runs on the Pi, outside Docker, from cron or a timer.
+# have to survive the loss of the machine). Runs on the server, outside Docker, from cron or a timer.
 #
 # It copies ~/invoices/backups, never the live data directory: those tarballs were written only
 # after the backup service verified every checksum and hash chain, each one is self-contained
