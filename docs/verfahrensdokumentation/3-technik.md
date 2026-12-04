@@ -200,10 +200,18 @@ eingegebener Name kann ein versehentlich ins falsche Feld getipptes Passwort sei
 Fremder gehören nicht in eine unveränderbare Tabelle. Unbekannte Namen erscheinen nur als Hinweis
 `unbekannter Benutzername`.
 
-**Ein Schreibfehler verhindert keine Anmeldung.** Jeder Eintrag wird über eine eigene, kurze
-Datenbankverbindung geschrieben (höchstens 2 Sekunden Wartezeit auf eine Sperre, z. B. während
-einer Sicherung). Schlägt er fehl, steht `login log write failed: …` im Journal (stderr), und die
-Anmeldung läuft weiter.
+**Ein Schreibfehler verhindert keine Anmeldung.** Einträge werden über eine eigene, kurze
+Datenbankverbindung geschrieben, die höchstens 2 Sekunden auf die Schreibsperre eines anderen
+Schreibvorgangs wartet (eine andere Anfrage, eine Migration, die Kommandozeile; Sicherungen lesen
+nur und sperren nicht). Die programminterne Sperre für die Zähler wird dabei nicht gehalten, so
+dass gleichzeitige Anfragen nicht nacheinander warten: Jede Anmeldung wartet höchstens diese
+2 Sekunden. Schlägt das Schreiben fehl, steht `login log write failed: …` im Journal (stderr), die
+Anmeldung läuft weiter, und die Einträge bleiben im Speicher und werden mit dem nächsten Eintrag
+geschrieben, mit ihrem ursprünglichen Zeitpunkt (ihre `id` ist dann höher als die später
+eingetretener Ereignisse). Verloren gehen sie nur bei einem Neustart des Programms, solange sie
+noch nicht geschrieben sind, oder wenn mehr als 200 Einträge warten, weil die Datenbank länger
+nicht beschreibbar ist; dann werden die ältesten verworfen und `login log dropped …` steht im
+Journal.
 
 **Obergrenze bei wiederholten Fehlversuchen.** Damit ein Angriff mit vielen Versuchen die Datenbank
 nicht unbegrenzt wachsen lässt, gilt für Fehlversuche, Versuche während der Sperre und abgewiesene
@@ -213,8 +221,8 @@ Sitzungen (jeweils getrennt):
    Clients innerhalb von 60 Sekunden werden im Speicher gezählt und danach als **ein
    Sammeleintrag** mit `count`, `first_at` und `at` geschrieben. Da Einträge nicht geändert werden
    können, ist der Zähler ein eigener, zweiter Eintrag.
-2. Stehen in der letzten Stunde bereits 60 solcher Einträge im Protokoll (verteilter Angriff von
-   vielen Adressen), teilen sich neue Versuche aller Clients einen Sammeleintrag je Ereignis und
+2. Hat das Programm in der letzten Stunde bereits 60 solcher Einträge geschrieben (gezählt im
+   Speicher seit dem Start; verteilter Angriff von vielen Adressen), teilen sich neue Versuche aller Clients einen Sammeleintrag je Ereignis und
    Stunde, ohne Netz.
 3. Geschrieben wird ein Sammeleintrag beim nächsten Ereignis nach Ablauf seines Zeitfensters, bei
    jeder Anmeldung und Abmeldung und beim Öffnen des Anmeldeprotokolls.

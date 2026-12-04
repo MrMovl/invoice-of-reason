@@ -258,18 +258,25 @@ questions are kept privately outside this repository.
     Gebühren, Abgaben, 49/50). Which lines are right, and should the tool ask for more specific
     category names instead? (#13)
 24. **Login log and data protection (for data protection advice rather than tax).** The login log
-    (`login_events`) is append-only and never deleted, like every log of the tool. It stores, per
-    login, failure and logout, the network of the client's IP address shortened to /24 (IPv4) or
-    /48 (IPv6), the browser's user agent (120 characters) and, for known accounts only, the account
-    name; full IP addresses of failures are only in the server journal with its own retention.
-    Data subjects are the owner and strangers trying to log in. Legal basis assumed: Art. 6 Abs. 1
-    Buchst. f DSGVO (security of the system, proof of access control under GoBD Rz. 103). (a) Is a
-    shortened network still personal data that needs a deletion period (Art. 5 Abs. 1 Buchst. e,
-    Art. 17 DSGVO), or is keeping it as long as the other records (10 years) justified as part of
-    the documented access control? (b) If a period is needed, which one, and is it acceptable that
-    the tool keeps the rows and the period is met by leaving them out of every copy handed over
-    (they are already not in the Z3 export)? (c) Is the login log itself something the GoBD
-    expect to be kept, or only the description of the access control in the
+    (`login_events`) is append-only and never deleted, like every log of the tool. Per login,
+    failure and logout it stores the time, the network of the client's IP address shortened to /24
+    (IPv4) or /48 (IPv6), the browser's user agent (up to 120 characters) and, for known accounts
+    only, the account name. Full IP addresses of failures are only in the server journal, with its
+    own retention. Data subjects are the owner and strangers trying to log in. Legal basis assumed:
+    Art. 6 Abs. 1 Buchst. f DSGVO (security of the system, proof of access control, GoBD Rz. 103).
+    The tension: the log is not part of the books, which is why it is left out of the Z3 export,
+    so GoBD retention alone does not justify keeping it ten years; the reason to keep it is the
+    documented access control. IP network and user agent are inside the hashed, trigger-protected
+    content of each row, so a real deletion period cannot be added by deleting or blanking rows:
+    it needs a re-seal migration (recompute the chain after blanking old values, logged as a schema
+    change) or a design change (for example IP and user agent in a separate, unchained table).
+    (a) Is a /24 network still personal data here, given that time and user agent are stored with
+    it and may single out a person together? (b) Does it need a deletion period (Art. 5 Abs. 1
+    Buchst. e, Art. 17 DSGVO), or is keeping it as long as the other records justified as part of
+    the documented access control? If a period is needed, which one, and is a yearly re-seal
+    migration acceptable? (c) Must strangers who try to log in be informed under Art. 13 DSGVO, for
+    example by a short note with a link to a privacy notice on the login page? (d) Do the GoBD
+    expect the login log itself to be kept, or only the description of the access control in the
     Verfahrensdokumentation? (#14)
 
 ### Decided

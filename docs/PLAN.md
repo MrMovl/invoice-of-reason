@@ -173,11 +173,13 @@ append-only, hash chain); page "Anmeldeprotokoll" (`/anmeldungen`, linked from B
   shortened to /24 or /48, user agent cut to 120 characters, `count`, `first_at`, `detail`.
   Never a password; a username only when it is a known account (a mistyped name may be a
   password).
-- **Never breaks a login:** own short connection with a 2 s busy timeout; errors go to stderr. The
-  fail2ban line `login failed ip=<ip>` on stdout is unchanged.
+- **Never breaks or stalls a login:** the in-memory lock guards only the buckets and is never held
+  during database access; each write opens its own connection with a 2 s busy timeout, only when
+  there is a row to write. Errors go to stderr, and the rows are kept (up to 200) and written with
+  the next one. The fail2ban line `login failed ip=<ip>` on stdout is unchanged.
 - **Flood cap:** per client and noisy event, the first in a 60 s window is written, the rest become
   one summary row with a count, written when the window is over and the next event arrives, on
-  login or logout, and when the page is opened. Above 60 noisy rows in the last hour, all clients
+  login or logout, and when the page is opened. Above 60 noisy rows in the last hour (counted in memory), all clients
   share one bucket per event and hour. Pending counts are lost on restart (journald has them).
 - **Hint:** 10 or more failed or refused attempts since the previous successful login show a
   warning after login and on the page.
