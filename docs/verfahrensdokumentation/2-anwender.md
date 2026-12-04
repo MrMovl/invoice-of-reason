@@ -114,6 +114,8 @@ Freitext zu einer Rechnung. Jede Änderung wird mit altem und neuem Text protoko
    → hochladen. Der Beleg sollte zeitnah nach Eingang hochgeladen werden.
 2. Das Programm speichert die Datei unverändert im Archiv (Prüfsumme, schreibgeschützt), vergibt
    die Belegnummer (fortlaufende id) und lehnt eine bereits hochgeladene identische Datei ab.
+   Abgelehnt wird auch eine eigene Ausgangsrechnung, die das Programm schon archiviert hat (gleiche
+   Prüfsumme); die Meldung verweist auf diese Rechnung. Eine Einnahme ist keine Ausgabe.
 3. Werte werden automatisch vorgeschlagen, in dieser Reihenfolge:
    - E-Rechnung als XML (XRechnung, UBL oder CII): Werte aus den strukturierten Daten.
    - PDF mit eingebetteter E-Rechnung (ZUGFeRD/Factur-X): Werte aus dem eingebetteten XML.
@@ -131,6 +133,13 @@ Freitext zu einer Rechnung. Jede Änderung wird mit altem und neuem Text protoko
    „Steuerschuldnerschaft des Leistungsempfängers“ enthält. Das Feld selbst wird nie automatisch
    gesetzt.
 5. Der Beleg hat den Hinweis „Zu prüfen“, bis er einmal gespeichert wurde.
+6. Hinweis auf mögliche Doppelerfassung: Gibt es schon einen nicht verworfenen Beleg mit gleichem
+   Lieferanten und gleicher Rechnungsnummer oder mit gleichem Betrag und gleichem Rechnungsdatum,
+   zeigt die Detailseite einen Hinweis mit Verweis auf diesen Beleg (beim Hochladen mehrerer
+   Dateien auch eine Meldung je Datei). Das fängt ein erneut heruntergeladenes PDF ab, dessen Bytes
+   sich unterscheiden und das die Prüfsumme deshalb nicht erkennt. Nur ein Hinweis: zwei echte
+   Käufe mit gleichem Betrag am selben Tag sind möglich. Ist es derselbe Beleg, wird der neue
+   verworfen (2.7).
 
 ## 2.6 Beleg prüfen und kontieren
 
@@ -188,11 +197,37 @@ der Liste und auf der Detailseite als „über 10 Tage ungeprüft“ markiert.
 **Korrektur:** Buchungsdaten bleiben korrigierbar. Jede Änderung wird mit Feld, altem und neuem
 Wert im Verlauf protokolliert; die Belegdatei selbst ist unveränderbar.
 
-## 2.7 Fehl-Upload
+## 2.7 Fehl-Upload (Verwerfen)
 
-Ein irrtümlich hochgeladener Beleg (falsche Datei, privater Beleg, Duplikat mit anderer Datei) wird
-nicht gelöscht, sondern auf Status „Verworfen“ gesetzt. Ein Grund in der Notiz ist Pflicht. Der
-Beleg bleibt archiviert und zählt nicht zu den Ausgaben.
+Ein irrtümlich hochgeladener Beleg wird nicht gelöscht, sondern verworfen. Dafür hat die
+Detailseite einen eigenen Abschnitt „Verwerfen“ („Beleg verwerfen (Storno eines Fehl-Uploads)“);
+im Status-Feld des Buchungsformulars ist „Verworfen“ nicht wählbar.
+
+- **Grund ist Pflicht** und gehört zu diesem Schritt: Er wird mit Datum an die Notiz angehängt
+  („Verworfen am TT.MM.JJJJ: …“) und im Verlauf als eigener Eintrag `voided` mit altem Status
+  protokolliert. Eine schon vorhandene Notiz zählt nicht als Grund. Vor dem Absenden fragt der
+  Browser nach einer Bestätigung.
+- **Nichts wird gelöscht:** Die Datei bleibt im Archiv, der Beleg bleibt in der Liste (Filter
+  „Verworfen“, Zahl in der Übersicht) und im Datenexport. Nur die Buchung zählt nicht mehr zu den
+  Ausgaben, zur § 13b-Summe oder zu den zu prüfenden Belegen.
+- **Zahlungsdaten bleiben erhalten:** Zahlungsdatum und Zahlungsart werden beim Verwerfen nicht
+  geleert (vgl. 2.3 für Rechnungen). Die übrigen Buchungsdaten bleiben korrigierbar.
+- **Kein Storno-Dokument:** Der Beleg stammt von einem Dritten und geht an niemanden; das Programm
+  erzeugt kein Dokument über die Rechnung eines anderen.
+- **Zurückholen:** Im selben Abschnitt „Verwerfen aufheben“, nur wenn das Verwerfen ein Irrtum war,
+  wieder mit eigenem Grund (Notiz und Verlaufseintrag `unvoided`). Der Beleg kommt als „Bezahlt“
+  zurück, wenn eine Zahlungsart gespeichert ist, sonst als „Offen“; fehlen Buchungsdaten, ist er
+  wieder „zu prüfen“.
+
+Die üblichen Fälle:
+
+| Fall | Vorgehen |
+|---|---|
+| Eigene Ausgangsrechnung als Beleg | Ist sie im Programm archiviert, lehnt das Hochladen sie ab (2.5). Sonst (z. B. eine abweichende Datei) verwerfen, Grund „eigene Rechnung Nr. …“. |
+| Privater Beleg, nichts betrieblich | Verwerfen, Grund „privat“. Wurde er vom Geschäftskonto bezahlt, bleiben die Zahlungsdaten stehen. Ist er nur teilweise betrieblich, nicht verwerfen, sondern den betrieblichen Anteil eintragen (2.6). |
+| Falsche Datei, Duplikat | Verwerfen, Grund nennt den richtigen Beleg („doppelt, siehe Beleg …“). Den richtigen Beleg hochladen bzw. behalten. |
+| Beleg aus einem früheren Jahr | Kein Fehl-Upload: Ein echter Beleg wird nicht verworfen, sondern mit seinem Rechnungs- und Zahlungsdatum erfasst; er zählt dann im Jahr der Zahlung. Ist die EÜR dieses Jahres schon abgegeben, ist das eine Frage an die Steuerberatung (Berichtigung). Verwerfen nur, wenn der Beleg schon erfasst ist (Duplikat). |
+| Beleg mit personenbezogenen Daten Dritter | Verwerfen ändert nichts an der Aufbewahrung: die Datei bleibt archiviert. Ob ein Löschverlangen die Aufbewahrungspflicht (§ 147 AO) überwiegt, ist offen und eine Frage an die Steuerberatung; das Programm löscht nichts. |
 
 ## 2.8 Auswertungen und Suche
 
@@ -215,7 +250,7 @@ Beleg bleibt archiviert und zählt nicht zu den Ausgaben.
   Anmeldung. Die an das Finanzamt gezahlte Steuer wird anschließend als gewöhnliche Ausgabe erfasst.
 - Ausgabenliste: Filter „Nur § 13b UStG“; markierte Belege tragen das Kennzeichen „§ 13b“.
 - Ausgabenliste: Filter nach Jahr (Zahlungsdatum, sonst Rechnungsdatum, sonst Upload), Status,
-  Kategorie, „zu prüfen“; Volltextsuche in Lieferant, Nummer, Kategorie, Notiz, Dateiname und
+  Kategorie, „zu prüfen“; Zahl der verworfenen Belege mit Link auf den Filter; Volltextsuche in Lieferant, Nummer, Kategorie, Notiz, Dateiname und
   Belegtext.
 
 ## 2.9 Import einer vor dem Programm erstellten Rechnung

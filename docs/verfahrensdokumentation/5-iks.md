@@ -16,12 +16,15 @@ entsprechend der Unternehmensgröße (Rz. 15).
 | Storno bezahlter Rechnungen | Zahlungseingänge bleiben erhalten | bei jeder Statusänderung; laufend in der Rechnungsliste | Sperre „bezahlt → storniert“ mit Meldung; Hinweis auf stornierte Rechnungen, die direkt vor dem Storno bezahlt waren (nur Anzeige) |
 | Nummernkreis | Vollständigkeit, keine Doppelvergabe | beim Erstellen, laufend in der Rechnungsliste | Nummer eindeutig (Datenbank); abweichende Nummer nur mit Grund im Verlauf; Lückenanzeige |
 | Duplikaterkennung | keine Doppelerfassung von Belegen | beim Hochladen | identische Datei (SHA-256) wird abgelehnt |
+| Eigene Rechnung als Ausgabe | keine Einnahme als Ausgabe | beim Hochladen | Datei mit der Prüfsumme einer archivierten Ausgangsrechnung wird abgelehnt, Meldung mit Verweis auf die Rechnung |
+| Mögliche Doppelerfassung | ein erneut heruntergeladener Beleg (andere Datei, gleicher Inhalt) zählt nicht doppelt | beim Hochladen mehrerer Dateien, bei jeder Anzeige eines Belegs | Hinweis bei gleichem Lieferanten und gleicher Rechnungsnummer oder gleichem Betrag und gleichem Rechnungsdatum unter nicht verworfenen Belegen (nur Anzeige); Entscheidung im Verlauf (`voided`) |
 | Prüfpflicht | Richtigkeit automatisch gelesener Werte | jeder Beleg | Status „zu prüfen“ bis zum Speichern; Verlaufseintrag `reviewed` |
 | Fristüberwachung | zeitgerechte Erfassung | laufend | Markierung „über 10 Tage ungeprüft“, überfällige Rechnungen |
 | GWG-Hinweis | Anlagegüter nicht als sofort abziehbare Ausgabe erfassen | bei jeder Anzeige eines Belegs mit Betrag über 800 € ohne Markierung | Hinweis im Formular; Entscheidung im Verlauf (`Anlagegut (AfA)`); getrennte Summe in der Übersicht |
 | § 13b-Hinweis | Erkennen von Eingangsleistungen mit Steuerschuldnerschaft des Leistungsempfängers, ohne Fehlalarm bei ausgewiesener Umsatzsteuer | beim Hochladen, Anzeige bei der Prüfung | Prüfung auf ausgewiesene Umsatzsteuer (Satz und Betrag über null); Hinweis mit Grund bzw. neutraler Hinweis auf die ausgewiesene Steuer in `suggestion_json`; Entscheidung im Verlauf (`Steuerschuldnerschaft § 13b UStG`) |
 | § 13b-Übersicht | Vollständigkeit der zu meldenden § 13b-Beträge | laufend auf der Ausgabenseite | Summen je Quartal und Jahr; Abgleich mit der abgegebenen Meldung (5.2) |
-| Pflichtangaben bei Storno/Verwerfen | Nachvollziehbarkeit | bei jeder Stornierung/Verwerfung | Grund im Verlauf |
+| Pflichtangaben bei Storno/Verwerfen | Nachvollziehbarkeit | bei jeder Stornierung, jedem Verwerfen und jedem Aufheben eines Verwerfens | Grund im Verlauf; bei Belegen ein eigener Grund je Schritt, an die Notiz angehängt, Verlaufseinträge `voided` und `unvoided`; Verwerfen nur über den eigenen Abschnitt mit Bestätigung |
+| Verwerfen ohne Datenverlust | verworfene Belege bleiben prüfbar | bei jedem Verwerfen | Datei, Buchungs- und Zahlungsdaten bleiben erhalten, Beleg im Export; Zahl „Verworfen“ in der Ausgabenliste |
 | Unveränderbarkeit | Schutz vor Verfälschung | ständig | Trigger, Schreibschutz, Protokoll (Teil 3.3) |
 | Integritätsprüfung | Erkennen von Verfälschung oder Verlust | bei jeder Detailansicht (Datei), Backups-Seite, jeder Sicherung, jedem Export, manuell | Kontrollprotokoll (`verify`, `backup`, `export`) |
 | Datensicherung | Schutz vor Verlust | täglich automatisch | Kontrollprotokoll (`backup`), Sicherungsdateien |
@@ -40,7 +43,8 @@ Backups-Seite einsehbar.
 |---|---|---|
 | Belege hochladen und prüfen | laufend, spätestens 10 Tage nach Eingang | Erfassungs- und Prüfzeitpunkt im Verlauf |
 | Zahlungseingänge und -ausgänge mit dem Kontoauszug abgleichen, Status und Zahlungsdatum pflegen | monatlich | Verlaufseinträge `status:paid` bzw. `updated` |
-| Warnungen prüfen (Nummernkreis, ungeprüfte Belege, überfällige Rechnungen, Integritätsprüfung) | monatlich | – |
+| Warnungen prüfen (Nummernkreis, ungeprüfte Belege, mögliche Doppelerfassung, überfällige Rechnungen, Integritätsprüfung) | monatlich | – |
+| Verworfene Belege durchsehen: Grund nachvollziehbar, kein echter Beleg darunter | jährlich vor der EÜR | Filter „Verworfen“, Verlaufseinträge `voided` |
 | Kontrollprotokoll auf fehlgeschlagene Sicherungen prüfen | monatlich | Einträge `backup` |
 | Wiederherstellungstest einer auswärtigen Sicherung | jährlich | Eintrag `restore_test` |
 | Verfahrensdokumentation mit dem eingesetzten Programm abgleichen (Rz. 101) | bei jeder Programmänderung und jährlich | git-Historie dieser Dokumentation |
