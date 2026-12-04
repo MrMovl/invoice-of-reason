@@ -38,13 +38,15 @@ TABLES = {
     "external_receipts": "Außerhalb dieses Programms vereinnahmte Beträge, nur für die Umsatzgrenzen des § 19 UStG",
     "quotes": "Angebote (keine Buchungsbelege: zählen weder zu Einnahmen noch zu Umsatzgrenzen)",
     "quote_events": "Änderungsprotokoll der Angebote",
+    "locked_years": "Jahresabschluss: Sperren eines Jahres nach Abgabe der EÜR und Wiederöffnen, mit Grund. "
+                    "Ein Jahr ist gesperrt, solange sein letzter Eintrag lock ist",
 }
 # Per table, (column, referenced table) for each link; the DTD allows several ForeignKey elements.
 FOREIGN_KEYS = {"events": [("invoice_id", "invoices")], "expense_events": [("expense_id", "expenses")],
                 "invoices": [("cancels_invoice_id", "invoices"), ("from_quote_id", "quotes")],
                 "quote_events": [("quote_id", "quotes")]}
 # Columns holding ISO dates (YYYY-MM-DD). Timestamps (UTC, ISO 8601 with time) stay alphanumeric.
-DATE_COLUMNS = {"issue_date", "due_date", "paid_date", "retain_until", "expense_date", "valid_until"}
+DATE_COLUMNS = {"issue_date", "due_date", "paid_date", "retain_until", "expense_date", "valid_until", "filed_on"}
 # Money is stored as integer cents; each such column gets a derived euro column right after it.
 MONEY_COLUMNS = {"amount_cents": "amount_eur"}
 
@@ -105,9 +107,15 @@ DESCRIPTIONS = {
     "state_hash": "SHA-256 des Datensatzes (Rechnung, Beleg bzw. Angebot) nach dieser Änderung",
     "quote_id": "Verweis auf quotes.id",
     "valid_until": "Angebot gültig bis",
+    "year": "Geschäftsjahr (Kalenderjahr, JJJJ)",
+    "reason": "Grund (Pflicht)",
+    "filed_on": "Tag der Abgabe der EÜR für dieses Jahr (optional)",
 }
 # Columns whose meaning differs in one table; they win over DESCRIPTIONS there.
 TABLE_DESCRIPTIONS = {
+    "locked_years": {
+        "action": "lock = Jahr abgeschlossen (Buchungen gesperrt), unlock = wieder geöffnet",
+    },
     "quotes": {
         "number": "Angebotsnummer (eigener Nummernkreis A-JJJJ-NNN)",
         "issue_date": "Angebotsdatum",

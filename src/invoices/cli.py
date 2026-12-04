@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import archive, backup, chain, db, expenses, export, quotes, system
+from . import archive, backup, chain, db, expenses, export, quotes, system, yearlock
 from .config import load_settings
 
 
@@ -195,6 +195,59 @@ def cmd_report(args) -> int:
         time.sleep(args.every)
 
 
+def _open_db():
+    s = load_settings()
+    conn = db.connect(s.db_path)
+    db.init_db(conn)
+    return conn
+
+
+def cmd_lock_year(args) -> int:
+    from datetime import date
+
+    conn = _open_db()
+    try:
+        filed_on = date.fromisoformat(args.filed_on) if args.filed_on else None
+        hints = yearlock.lock_year(conn, args.year, args.reason, filed_on)
+    except ValueError as e:  # ArchiveError is a ValueError, as is a malformed date
+        print(f"FEHLER: {e}", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    for hint in hints:
+        print(f"HINWEIS: {hint}", file=sys.stderr)
+    print(f"OK: Jahr {args.year} abgeschlossen.")
+    return 0
+
+
+def cmd_unlock_year(args) -> int:
+    conn = _open_db()
+    try:
+        yearlock.unlock_year(conn, args.year, args.reason)
+    except ValueError as e:
+        print(f"FEHLER: {e}", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    print(f"OK: Jahr {args.year} wieder geöffnet. Nach der Korrektur mit lock-year wieder abschließen.")
+    return 0
+
+
+def cmd_years(_args) -> int:
+    conn = _open_db()
+    try:
+        states = yearlock.latest(conn)
+    finally:
+        conn.close()
+    if not states:
+        print("Kein Jahr abgeschlossen.")
+    for year, row in states.items():
+        label = "abgeschlossen" if row["action"] == "lock" else "WIEDER GEÖFFNET"
+        filed = f", EÜR abgegeben am {row['filed_on']}" if row["filed_on"] else ""
+        print(f"{year}: {label} seit {row['at']}{filed}; Grund: {row['reason']}")
+    return 0
+
+
 def _year(value: str) -> str:
     if not re.fullmatch(r"\d{4}", value):
         raise argparse.ArgumentTypeError("Jahr als JJJJ angeben")
@@ -242,6 +295,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", metavar="DATEI", help="In diese Datei schreiben statt auf die Standardausgabe")
     p.add_argument("--every", type=int, metavar="SEKUNDEN", help="Endlos wiederholen in diesem Abstand (mit --out)")
     p.set_defaults(func=cmd_report)
+    p = sub.add_parser("lock-year", help="Jahr nach Abgabe der EÜR abschließen (Buchungen sperren)")
+    p.add_argument("year", type=_year, metavar="JJJJ")
+    p.add_argument("--reason", required=True, help="Grund, z. B. „EÜR 2025 abgegeben“")
+    p.add_argument("--filed-on", dest="filed_on", metavar="JJJJ-MM-TT", help="Tag der Abgabe der EÜR")
+    p.set_defaults(func=cmd_lock_year)
+
+    p = sub.add_parser("unlock-year", help="Abgeschlossenes Jahr mit Begründung wieder öffnen")
+    p.add_argument("year", type=_year, metavar="JJJJ")
+    p.add_argument("--reason", required=True, help="Warum das abgeschlossene Jahr geändert werden muss")
+    p.set_defaults(func=cmd_unlock_year)
+
+    sub.add_parser("years", help="Abgeschlossene und wieder geöffnete Jahre anzeigen").set_defaults(func=cmd_years)
+
     p = sub.add_parser("restore", help="Backup in ein leeres Datenverzeichnis wiederherstellen")
     p.add_argument("file")
     p.add_argument("data_dir")

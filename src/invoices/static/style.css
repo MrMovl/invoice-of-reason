@@ -175,6 +175,7 @@ td.num { font-family: var(--mono); font-size: 14px; }
 .badge-open { background: rgba(38, 70, 90, .09); color: var(--deep); }
 .badge-paid { background: var(--ok-bg); color: var(--ok); }
 .badge-cancelled, .badge-void { background: rgba(26, 43, 53, .07); color: var(--soft); text-decoration: line-through; }
+.badge-locked { background: var(--ok-bg); color: var(--ok); font-size: .8rem; vertical-align: middle; }
 .badge-overdue { background: var(--warn-bg); color: var(--warn); }
 .badge-late { background: var(--err-bg); color: var(--err); }
 .badge-accepted { background: var(--ok-bg); color: var(--ok); }

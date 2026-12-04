@@ -152,7 +152,7 @@ def test_no_sender_data_paths_or_system_details_in_output(book, capsys):
         assert value not in out, value
     data = json.loads(out)
     assert set(data) == {"year", "generated_at", "currency", "invoices", "cash", "small_business",
-                         "largest_customer"}
+                         "largest_customer", "year_lock"}
     assert all(set(i) == {"number", "type", "issue_date", "customer", "title", "amount_cents", "status",
                           "paid_date", "cancels", "cancelled_by"} for i in data["invoices"])
 
