@@ -55,13 +55,22 @@
       <label>Rechnungsnummer
         <input name="invoice_number" value="{{ form.invoice_number or '' }}" maxlength="60">
       </label>
-      <label>Kategorie <small>(Pflicht, außer bei „Verworfen“)</small>
+      <label>Kategorie <small>(Pflicht, außer bei verworfenen Belegen)</small>
         <input name="category" value="{{ form.category or '' }}" maxlength="60" list="categories" placeholder="z. B. Hosting, Hardware, Büro">
         <datalist id="categories">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
       </label>
+      {% if exp.status == 'void' %}
+      <input type="hidden" name="status" value="void">
+      <dl class="kv">
+        <dt>Status</dt><dd><span class="badge badge-void">Verworfen</span> <small>(zählt nicht mit; zurückholen im Abschnitt „Verwerfen“)</small></dd>
+        <dt>Bezahlt am</dt><dd>{{ exp.paid_date|de_date if exp.paid_date else '–' }}</dd>
+        <dt>Zahlungsart</dt><dd>{{ payment_labels.get(exp.payment_method, '–') if exp.payment_method else '–' }}</dd>
+      </dl>
+      <p class="hint">Zahlungsdaten bleiben beim Verwerfen erhalten, auch wenn der Beleg nicht mehr mitzählt.</p>
+      {% else %}
       <label>Status
         <select name="status">
-          {% for key, label in expense_status_labels.items() %}<option value="{{ key }}" {{ 'selected' if key == form.status }}>{{ label }}</option>{% endfor %}
+          {% for key in ('paid', 'open') %}<option value="{{ key }}" {{ 'selected' if key == form.status }}>{{ expense_status_labels[key] }}</option>{% endfor %}
         </select>
       </label>
       <label>Bezahlt am <small>(leer = Rechnungsdatum)</small>
@@ -71,9 +80,10 @@
         <select name="payment_method">
           <option value="">–</option>
           {# Überweisung/Karte is the common case and preselected; the value is still saved and logged like any other. #}
-          {% for key, label in payment_labels.items() %}<option value="{{ key }}" {{ 'selected' if key == (form.payment_method or ('bank' if form.status != 'void' else '')) }}>{{ label }}</option>{% endfor %}
+          {% for key, label in payment_labels.items() %}<option value="{{ key }}" {{ 'selected' if key == (form.payment_method or 'bank') }}>{{ label }}</option>{% endfor %}
         </select>
       </label>
+      {% endif %}
       <label>Betrieblicher Anteil <small>(Prozent; 100 = vollständig betrieblich)</small>
         <input name="business_percent" type="number" min="0" max="100" step="1" inputmode="numeric"
                value="{{ form.business_percent if form.business_percent is not none else 100 }}">
@@ -104,8 +114,34 @@
         <button class="btn btn-primary" type="submit">{{ 'Speichern' if exp.reviewed else 'Geprüft, speichern' }}</button>
         {% if next_review %}<button class="btn" type="submit" name="next" value="review">Speichern und nächster</button>{% endif %}
       </div>
-      <p class="hint">„Verworfen“ für Fehl-Uploads, mit Grund in der Notiz: der Beleg bleibt archiviert, zählt aber nicht mit.</p>
     </form>
+
+    <h2 id="verwerfen">Verwerfen</h2>
+    {% if exp.status == 'void' %}
+    <p><span class="badge badge-void">Verworfen</span>{% if void_event %} am {{ void_event.at[:10]|de_date }}. <span class="muted">{{ void_event.detail }}</span>{% endif %}</p>
+    <p class="hint">Der Beleg bleibt archiviert und im Datenexport, zählt aber nicht zu den Ausgaben.</p>
+    <details>
+      <summary>Verwerfen aufheben</summary>
+      <form method="post" action="{{ url_for('web.expense_unvoid', expense_id=exp.id) }}" class="row"
+            data-confirm="Verwerfen aufheben? Der Beleg zählt dann wieder mit.">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Grund <input name="reason" maxlength="500" required></label>
+        <button class="btn" type="submit">Verwerfen aufheben</button>
+      </form>
+      <p class="hint">Nur wenn das Verwerfen ein Irrtum war. Der Beleg kommt als {{ '„Bezahlt“' if exp.payment_method else '„Offen“' }} zurück; Grund und Zeitpunkt werden protokolliert.</p>
+    </details>
+    {% else %}
+    <details>
+      <summary>Beleg verwerfen (Storno eines Fehl-Uploads)</summary>
+      <form method="post" action="{{ url_for('web.expense_void', expense_id=exp.id) }}" class="row"
+            data-confirm="Beleg verwerfen? Er bleibt archiviert, zählt aber nicht mehr zu den Ausgaben.">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Grund <input name="reason" maxlength="500" required placeholder="z. B. eigene Rechnung, privat, doppelt"></label>
+        <button class="btn btn-danger" type="submit">Verwerfen</button>
+      </form>
+      <p class="hint">Für Fehl-Uploads: eigene Rechnung, privater Beleg, falsche Datei, doppelt hochgeladen, Beleg eines anderen Jahres. Gelöscht wird nichts: Der Beleg bleibt im Archiv und im Datenexport, nur die Buchung zählt nicht mehr mit. Zahlungsdaten bleiben erhalten. Der Grund wird an die Notiz angehängt und protokolliert. Kein Storno-Dokument: Der Beleg stammt von einem anderen, an ihn geht nichts. Rückgängig nur mit eigenem Grund.</p>
+    </details>
+    {% endif %}
   </section>
 
   <section class="card">

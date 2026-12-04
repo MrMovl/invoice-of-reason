@@ -58,6 +58,8 @@ EVENT_LABELS = {
     "status:paid": "Als bezahlt markiert",
     "status:cancelled": "Storniert",
     "sealed": "Versiegelt",
+    "voided": "Verworfen",
+    "unvoided": "Verwerfen aufgehoben",
 }
 
 
@@ -516,6 +518,7 @@ def expense_list():
         "paid": sum(r["amount_cents"] or 0 for r in rows if r["status"] == "paid"),
         "open": sum(r["amount_cents"] or 0 for r in rows if r["status"] == "open"),
         "to_review": sum(1 for r in rows if not r["reviewed"] and r["status"] != "void"),
+        "void": sum(1 for r in rows if r["status"] == "void"),
     }
     late = {r["id"] for r in rows if expenses.review_overdue(r)}
     return render_template("expenses.html", rows=rows, years=years, year=year, status=status,
@@ -619,6 +622,10 @@ def expense_detail(expense_id: int, form=None):
                            review_late=expenses.review_overdue(row), review_days=expenses.REVIEW_DAYS,
                            categories=_categories(conn), next_review=next_review,
                            duplicates=expenses.near_duplicates(conn, row),
+                           void_event=conn.execute(
+                               "SELECT * FROM expense_events WHERE expense_id = ? AND action = 'voided'"
+                               " ORDER BY id DESC LIMIT 1", (expense_id,)).fetchone()
+                           if row["status"] == "void" else None,
                            today=date.today().isoformat())
 
 
@@ -638,6 +645,32 @@ def expense_update(expense_id: int):
             "SELECT id FROM expenses WHERE reviewed = 0 AND status != 'void' ORDER BY id LIMIT 1").fetchone()
         if nxt:
             return redirect(url_for("web.expense_detail", expense_id=nxt["id"]))
+    return redirect(url_for("web.expense_detail", expense_id=expense_id))
+
+
+@bp.post("/expenses/<int:expense_id>/void")
+@auth.login_required
+def expense_void(expense_id: int):
+    _get_expense(expense_id)
+    try:
+        expenses.void_expense(get_db(), expense_id, request.form.get("reason", ""))
+    except archive.ArchiveError as e:
+        flash(str(e), "error")
+    else:
+        flash("Beleg verworfen. Er bleibt archiviert, zählt aber nicht mehr mit.", "ok")
+    return redirect(url_for("web.expense_detail", expense_id=expense_id))
+
+
+@bp.post("/expenses/<int:expense_id>/unvoid")
+@auth.login_required
+def expense_unvoid(expense_id: int):
+    _get_expense(expense_id)
+    try:
+        status = expenses.unvoid_expense(get_db(), expense_id, request.form.get("reason", ""))
+    except archive.ArchiveError as e:
+        flash(str(e), "error")
+    else:
+        flash(f"Verwerfen aufgehoben, Status jetzt „{EXPENSE_STATUS_LABELS[status]}“. Buchungsdaten prüfen.", "ok")
     return redirect(url_for("web.expense_detail", expense_id=expense_id))
 
 

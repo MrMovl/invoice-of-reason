@@ -1,14 +1,17 @@
 """Wrong uploads on the expense side (#23): own invoices, near-duplicates, voiding with a reason."""
 
 import io
+import shutil
+from datetime import date
 
 import pytest
 
 from invoices import archive, chain, db, expenses
 from invoices.config import load_sender, load_settings
-from tests.conftest import invoice_form
+from tests.conftest import SAMPLE_EXPENSE, invoice_form, make_pdf
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+needs_pdftotext = pytest.mark.skipif(not shutil.which("pdftotext"), reason="pdftotext not installed")
 
 
 @pytest.fixture
@@ -57,3 +60,222 @@ def test_own_invoice_upload_links_to_the_invoice(logged_in, csrf, app):
     assert "eigene Ausgangsrechnung 2026-001" in page
     assert f'<a href="{detail}">Rechnung 2026-001 öffnen</a>' in page
     assert "<b>rechnung</b>" not in page and "&lt;b&gt;rechnung&lt;/b&gt;" in page
+
+
+# ── 2. Near-duplicates are pointed out, not refused ───────────────────────
+
+
+def review(conn, exp_id, **kw):
+    form = {"vendor": "Hetzner Online GmbH", "amount": "11,90", "expense_date": "2026-09-03",
+            "status": "paid", "category": "Hosting", "paid_date": "", "invoice_number": "R001",
+            "notes": "", "payment_method": "bank", **kw}
+    expenses.update_expense(conn, exp_id, expenses.parse_expense_form(form))
+
+
+def row_of(conn, exp_id):
+    return conn.execute("SELECT * FROM expenses WHERE id = ?", (exp_id,)).fetchone()
+
+
+def test_same_vendor_and_number_is_a_near_duplicate(store):
+    s, conn = store
+    first, second = upload(s, conn, PNG + b"1"), upload(s, conn, PNG + b"2")
+    review(conn, first)
+    review(conn, second, vendor=" hetzner online gmbh", invoice_number="r001", amount="12,00",
+           expense_date="2026-09-04")
+    found = expenses.near_duplicates(conn, row_of(conn, second))
+    assert [(d["id"], d["reason"]) for d in found] == [(first, "gleicher Lieferant und gleiche Rechnungsnummer")]
+
+
+def test_same_amount_and_date_is_a_near_duplicate(store):
+    s, conn = store
+    first, second, other = (upload(s, conn, PNG + bytes([i])) for i in range(3))
+    review(conn, first)
+    review(conn, second, vendor="Hetzner", invoice_number="")
+    review(conn, other, amount="11,91", invoice_number="R002")
+    assert [d["id"] for d in expenses.near_duplicates(conn, row_of(conn, second))] == [first]
+    assert expenses.near_duplicates(conn, row_of(conn, other)) == []
+
+
+def test_voided_and_empty_expenses_are_no_near_duplicates(store):
+    s, conn = store
+    first, second, fresh = (upload(s, conn, PNG + bytes([i])) for i in range(3))
+    review(conn, first)
+    review(conn, second)
+    assert [d["id"] for d in expenses.near_duplicates(conn, row_of(conn, first))] == [second]
+    expenses.void_expense(conn, second, "Doppelt hochgeladen")
+    assert expenses.near_duplicates(conn, row_of(conn, first)) == []
+    assert expenses.near_duplicates(conn, row_of(conn, second)) == []
+    assert expenses.near_duplicates(conn, row_of(conn, fresh)) == []  # nothing read yet
+
+
+def test_near_duplicate_warning_on_the_page(logged_in, app):
+    s = app.config["SETTINGS"]
+    conn = db.connect(s.db_path)
+    first, second = upload(s, conn, PNG + b"1"), upload(s, conn, PNG + b"2")
+    review(conn, first)
+    review(conn, second)
+    conn.close()
+    page = logged_in.get(f"/expenses/{second}").get_data(as_text=True)
+    assert "Möglicherweise schon erfasst" in page and f'href="/expenses/{first}">Beleg {first}</a>' in page
+    assert "Möglicherweise schon erfasst" in logged_in.get(f"/expenses/{first}").get_data(as_text=True)
+
+
+@needs_pdftotext
+def test_near_duplicate_upload_is_stored_with_a_warning(logged_in, csrf, app):
+    """A re-downloaded PDF has different bytes: it is archived, but flagged."""
+    s = app.config["SETTINGS"]
+    conn = db.connect(s.db_path)
+    first = upload(s, conn, make_pdf(SAMPLE_EXPENSE), "original.pdf")
+    conn.close()
+    again = make_pdf(SAMPLE_EXPENSE + ["Kopie"])
+    resp = logged_in.post("/expenses/upload", content_type="multipart/form-data", data={
+        "csrf_token": csrf, "files": [(io.BytesIO(again), "again.pdf"), (io.BytesIO(PNG), "x.png")]})
+    page = logged_in.get(resp.headers["Location"]).get_data(as_text=True)
+    assert "2 Belege hochgeladen" in page
+    assert page.count("möglicherweise schon erfasst") == 1 and "Hetzner Online GmbH</a>" in page
+    conn = db.connect(s.db_path)
+    assert conn.execute("SELECT COUNT(*) FROM expenses").fetchone()[0] == 3
+    assert [d["id"] for d in expenses.near_duplicates(conn, row_of(conn, 2))] == [first]
+    conn.close()
+
+
+# ── 3. Voiding and its reversal each need their own reason ────────────────
+
+
+def test_an_old_note_is_no_reason_for_voiding(store):
+    s, conn = store
+    exp_id = upload(s, conn)
+    review(conn, exp_id, notes="Bestellt für Kunde X")
+    with pytest.raises(archive.ArchiveError, match="Grund für das Verwerfen fehlt"):
+        expenses.void_expense(conn, exp_id, "")
+    # The review form cannot void at all, so the existing note can never stand in for a reason.
+    with pytest.raises(archive.ArchiveError, match="Abschnitt „Verwerfen“"):
+        expenses.update_expense(conn, exp_id, expenses.parse_expense_form(
+            {"status": "void", "notes": "Bestellt für Kunde X"}))
+    assert row_of(conn, exp_id)["status"] == "paid"
+
+
+def test_void_reason_is_appended_to_the_note_and_logged(store):
+    s, conn = store
+    exp_id = upload(s, conn)
+    review(conn, exp_id, notes="alt")
+    expenses.void_expense(conn, exp_id, "Eigene Rechnung\nhochgeladen", today=date(2026, 9, 20))
+    row = row_of(conn, exp_id)
+    assert row["status"] == "void"
+    assert row["notes"] == "alt\nVerworfen am 20.09.2026: Eigene Rechnung hochgeladen"
+    event = last_event(conn)
+    assert event["action"] == "voided"
+    assert event["detail"] == "Status: Bezahlt → Verworfen; Grund: „Eigene Rechnung hochgeladen“"
+    with pytest.raises(archive.ArchiveError, match="bereits verworfen"):
+        expenses.void_expense(conn, exp_id, "nochmal")
+    assert chain.verify_chains(conn) == []
+
+
+def test_unvoiding_needs_its_own_reason(store):
+    s, conn = store
+    exp_id = upload(s, conn)
+    review(conn, exp_id)
+    expenses.void_expense(conn, exp_id, "Versehen", today=date(2026, 9, 20))
+    with pytest.raises(archive.ArchiveError, match="Grund für das Zurückholen fehlt"):
+        expenses.unvoid_expense(conn, exp_id, "")
+    with pytest.raises(archive.ArchiveError, match="Abschnitt „Verwerfen“"):
+        review(conn, exp_id)
+    assert expenses.unvoid_expense(conn, exp_id, "Doch betrieblich", today=date(2026, 9, 21)) == "paid"
+    row = row_of(conn, exp_id)
+    assert (row["status"], row["reviewed"]) == ("paid", 1)
+    assert row["notes"].endswith("Verwerfen aufgehoben am 21.09.2026: Doch betrieblich")
+    event = last_event(conn)
+    assert event["action"] == "unvoided"
+    assert event["detail"] == "Status: Verworfen → Bezahlt; Grund: „Doch betrieblich“"
+    with pytest.raises(archive.ArchiveError, match="nicht verworfen"):
+        expenses.unvoid_expense(conn, exp_id, "nochmal")
+    assert chain.verify_chains(conn) == []
+
+
+def test_an_incomplete_unvoided_expense_needs_a_review(store):
+    s, conn = store
+    exp_id = upload(s, conn)
+    expenses.void_expense(conn, exp_id, "Falsche Datei")
+    assert expenses.unvoid_expense(conn, exp_id, "Doch die richtige") == "open"
+    row = row_of(conn, exp_id)
+    assert (row["status"], row["reviewed"]) == ("open", 0)
+    assert "erneut prüfen" in last_event(conn)["detail"]
+
+
+def test_void_note_cannot_grow_past_the_limit(store):
+    s, conn = store
+    exp_id = upload(s, conn)
+    review(conn, exp_id, notes="n" * 1990)
+    with pytest.raises(archive.ArchiveError, match="Notiz wäre zu lang"):
+        expenses.void_expense(conn, exp_id, "Fehl-Upload")
+    assert row_of(conn, exp_id)["status"] == "paid"
+
+
+def test_a_voided_expense_keeps_editable_booking_data(store):
+    s, conn = store
+    exp_id = upload(s, conn)
+    review(conn, exp_id)
+    expenses.void_expense(conn, exp_id, "Privat")
+    expenses.update_expense(conn, exp_id, expenses.parse_expense_form(
+        {"status": "void", "vendor": "Hetzner", "notes": row_of(conn, exp_id)["notes"]}))
+    row = row_of(conn, exp_id)
+    assert (row["status"], row["vendor"]) == ("void", "Hetzner")
+    assert last_event(conn)["action"] == "updated"
+
+
+# ── 5. Payment data survives voiding ──────────────────────────────────────
+
+
+def test_voiding_keeps_the_payment_data(store):
+    s, conn = store
+    exp_id = upload(s, conn)
+    review(conn, exp_id, paid_date="2026-09-05", payment_method="cash")
+    expenses.void_expense(conn, exp_id, "Privat bezahlt")
+    row = row_of(conn, exp_id)
+    assert (row["status"], row["paid_date"], row["payment_method"]) == ("void", "2026-09-05", "cash")
+    # Editing a voided expense through the form leaves the payment data alone too.
+    expenses.update_expense(conn, exp_id, expenses.parse_expense_form(
+        {"status": "void", "vendor": "Hetzner", "amount": "11,90", "expense_date": "2026-09-03",
+         "category": "Hosting", "paid_date": "", "payment_method": "", "notes": row["notes"]}))
+    row = row_of(conn, exp_id)
+    assert (row["paid_date"], row["payment_method"]) == ("2026-09-05", "cash")
+    # It does not count, neither as an expense nor as a private share.
+    summary = expenses.cash_summary(conn, "2026")
+    assert (summary["expenses"], summary["private"]) == (0, 0)
+    assert expenses.unvoid_expense(conn, exp_id, "Doch betrieblich") == "paid"
+    assert expenses.cash_summary(conn, "2026")["expenses"] == 1190
+
+
+# ── 4. Findable: its own block on the page, a count in the list ───────────
+
+
+def test_void_block_on_the_page(logged_in, csrf, app):
+    s = app.config["SETTINGS"]
+    conn = db.connect(s.db_path)
+    exp_id = upload(s, conn)
+    review(conn, exp_id)
+    conn.close()
+    url = f"/expenses/{exp_id}"
+    page = logged_in.get(url).get_data(as_text=True)
+    assert "Beleg verwerfen (Storno eines Fehl-Uploads)" in page
+    assert f'action="{url}/void"' in page and "data-confirm=" in page
+    assert "Gelöscht wird nichts" in page and "im Datenexport" in page
+    status = page.split('name="status"', 1)[1].split("</select>", 1)[0]
+    assert 'value="void"' not in status  # only through the block
+
+    resp = logged_in.post(url + "/void", data={"csrf_token": csrf, "reason": ""})
+    assert "Grund für das Verwerfen fehlt" in logged_in.get(resp.headers["Location"]).get_data(as_text=True)
+    resp = logged_in.post(url + "/void", data={"csrf_token": csrf, "reason": "Doppelt hochgeladen"})
+    page = logged_in.get(resp.headers["Location"]).get_data(as_text=True)
+    assert "Beleg verworfen" in page and "Verwerfen aufheben" in page
+    assert "Grund: „Doppelt hochgeladen“" in page and f'action="{url}/unvoid"' in page
+    assert 'name="status" value="void"' in page and "Überweisung/Karte" in page
+
+    listing = logged_in.get("/expenses").get_data(as_text=True)
+    stat = listing.split("<dt>Verworfen</dt>", 1)[1].split("</dd>", 1)[0]
+    assert "status=void" in stat and ">1</a>" in stat
+
+    resp = logged_in.post(url + "/unvoid", data={"csrf_token": csrf, "reason": "Irrtum"})
+    page = logged_in.get(resp.headers["Location"]).get_data(as_text=True)
+    assert "Status jetzt „Bezahlt“" in page and "Beleg verwerfen (Storno" in page
+    assert "Verwerfen aufgehoben" in page  # event label in the history
