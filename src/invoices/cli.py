@@ -251,11 +251,17 @@ def cmd_auditor_create(args) -> int:
     """Create a read-only auditor account (GOBD.md item 11) and print its password once."""
     import os
 
+    owner = os.environ.get("INVOICES_USERNAME", "").strip()
+    if not owner:
+        # Without it the program cannot refuse an auditor name equal to the owner's.
+        print("FEHLER: INVOICES_USERNAME ist nicht gesetzt (wie beim Start des Programms, siehe .env.example).",
+              file=sys.stderr)
+        return 1
     conn = _open_db()
     try:
         until = auditors.parse_valid_until(args.until)
         years = auditors.parse_years(args.years or "")
-        password = auditors.create(conn, args.username, until, years, os.environ.get("INVOICES_USERNAME", ""))
+        password = auditors.create(conn, args.username, until, years, owner)
     except ValueError as e:  # ArchiveError is a ValueError
         print(f"FEHLER: {e}", file=sys.stderr)
         return 1

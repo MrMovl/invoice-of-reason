@@ -175,6 +175,19 @@ AUDITOR_ENDPOINTS = frozenset({
     "web.control_log", "web.audit_export_download",
 })
 AUDITOR_POST_ENDPOINTS = frozenset({"web.logout"})
+# Every other endpoint, listed so that a new route has to be put into one of the three sets: the
+# URL map test fails for an endpoint in none of them. The role check itself does not read this set.
+OWNER_ONLY = frozenset({
+    "web.invoice_new", "web.invoice_preview", "web.invoice_create", "web.invoice_cancel", "web.invoice_status",
+    "web.invoice_notes",
+    "web.quote_new", "web.quote_preview", "web.quote_create", "web.quote_status", "web.quote_notes",
+    "web.external_receipt_add",
+    "web.expense_upload", "web.expense_update", "web.expense_void", "web.expense_unvoid",
+    "web.year_lock", "web.year_unlock",
+    "web.backup_list", "web.login_log", "web.backup_create", "web.backup_download", "web.export_create",
+    "web.export_download",
+    "web.auditor_list", "web.auditor_create", "web.auditor_revoke",
+})
 READ_ONLY = "Der Prüferzugang ist nur lesend: Diese Seite oder Aktion steht ihm nicht zur Verfügung."
 
 
@@ -244,6 +257,25 @@ def _scope(table: str) -> tuple[str, list]:
     if table == "external_receipts":
         return _in_years("received_on", years)
     raise ValueError(table)
+
+
+def _number_only(table: str, row):
+    """A related record for a link (a Stornorechnung, an invoice from a quote). Outside the audited
+    years only its number is shown, marked, without date, amount, status or link."""
+    if row is None or _visible(table, row["id"]):
+        return row
+    return {"id": row["id"], "number": row["number"], "outside": True}
+
+
+def _cash(conn, year: str) -> dict:
+    """The income and expense overview; for an auditor limited to some years the count of documents
+    still to review covers only those years."""
+    cash = expenses.cash_summary(conn, year)
+    if audit_years():
+        scope, params = _scope("expenses")
+        cash["to_review"] = conn.execute(
+            f"SELECT COUNT(*) FROM expenses WHERE reviewed = 0 AND status != 'void' AND {scope}", params).fetchone()[0]
+    return cash
 
 
 def _year_choices(found: list[str]) -> list[str]:
@@ -318,10 +350,12 @@ def login():
         password = request.form.get("password", "")
         if auth.check_credentials(username, password):
             if role == "auditor":
-                # The right password of a revoked or expired account: no guess, so no throttle
-                # count and no fail2ban line, but refused and logged.
+                # The right password of a revoked or expired account: refused and logged.
                 problem = auth.auditor_problem(username)
                 if problem:
+                    # Counted by the throttle like a failure, so the password of an ended account
+                    # cannot drive unlimited scrypt checks; no fail2ban line, since it is no guess.
+                    auth.throttle.fail(key)
                     auth.log_event("login_failed", account=account, role=role, detail=problem)
                     flash(f"{problem}. Bitte an den Inhaber wenden.", "error")
                     return render_template("login.html"), 403
@@ -416,7 +450,7 @@ def invoice_list():
     limited = bool(audit_years())
     return render_template("list.html", turnover=None if limited else _turnover(conn), rows=rows, years=years,
                            year=year, status=status, q=q, totals=totals, today=today,
-                           cash=expenses.cash_summary(conn, year),
+                           cash=_cash(conn, year),
                            year_lock=_year_lock(conn, year),
                            number_findings=archive.number_findings(conn, audit_years()),
                            # Messages naming invoices of any year: not for an auditor limited to some.
@@ -582,7 +616,8 @@ def invoice_detail(invoice_id: int):
     problem = archive.verify_invoice(settings().archive_dir, row)
     return render_template("detail.html", inv=row, events=events, problem=problem,
                            items=archive.payload_items(row),
-                           links=archive.cancellation_links(get_db(), invoice_id),
+                           links={k: _number_only("invoices", v)
+                                  for k, v in archive.cancellation_links(get_db(), invoice_id).items()},
                            source_quote=_source_quote(get_db(), {"from_quote": row["from_quote_id"]}),
                            today=date.today().isoformat())
 
@@ -771,7 +806,7 @@ def quote_detail(quote_id: int):
     return render_template("quote.html", quote=row, events=events,
                            problem=quotes.verify_quote(settings().archive_dir, row),
                            items=quotes.items(row), expired=quotes.is_expired(row),
-                           invoices=quotes.invoices_of(get_db(), quote_id),
+                           invoices=[_number_only("invoices", r) for r in quotes.invoices_of(get_db(), quote_id)],
                            invoice_problem=quotes.invoice_problem(get_db(), quote_id))
 
 
@@ -926,8 +961,9 @@ def _visible(table: str, record_id: int) -> bool:
 
 
 def _categories(conn) -> list[str]:
+    scope, params = _scope("expenses")
     return [r[0] for r in conn.execute(
-        "SELECT DISTINCT category FROM expenses WHERE category != '' ORDER BY category")]
+        f"SELECT DISTINCT category FROM expenses WHERE category != '' AND {scope} ORDER BY category", params)]
 
 
 @bp.post("/expenses/upload")
@@ -1110,7 +1146,7 @@ def year_list():
         years = sorted(audit_years(), reverse=True)
     rows = [{"year": y, "state": states.get(y), "last_lock": yearlock.last_lock(conn, y),
              "past": int(y) < this_year,
-             "cash": expenses.cash_summary(conn, y)} for y in years]
+             "cash": _cash(conn, y)} for y in years]
     history = [r for r in yearlock.history(conn) if not audit_years() or r["year"] in audit_years()]
     return render_template("years.html", rows=rows, history=history, today=date.today().isoformat())
 

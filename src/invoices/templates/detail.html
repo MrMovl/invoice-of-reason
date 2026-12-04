@@ -17,7 +17,11 @@
 {% if source_quote %}
 <p class="flash flash-ok">Aus Angebot <a href="{{ url_for('web.quote_detail', quote_id=source_quote.id) }}">{{ source_quote.number }}</a> vom {{ source_quote.issue_date|de_date }} ({{ source_quote.amount_cents|eur }}).</p>
 {% endif %}
-{% if links.cancels %}
+{% if links.cancels and links.cancels.outside %}
+<p class="flash flash-warn">Storno der Rechnung {{ links.cancels.number }} (außerhalb der Prüfungsjahre).</p>
+{% elif links.cancelled_by and links.cancelled_by.outside %}
+<p class="flash flash-warn">Storniert durch die Stornorechnung {{ links.cancelled_by.number }} (außerhalb der Prüfungsjahre).</p>
+{% elif links.cancels %}
 <p class="flash flash-warn">Storno der Rechnung <a href="{{ url_for('web.invoice_detail', invoice_id=links.cancels.id) }}">{{ links.cancels.number }}</a> vom {{ links.cancels.issue_date|de_date }}.</p>
 {% elif links.cancelled_by %}
 <p class="flash flash-warn">Storniert durch die Stornorechnung <a href="{{ url_for('web.invoice_detail', invoice_id=links.cancelled_by.id) }}">{{ links.cancelled_by.number }}</a> ({{ status_label('cancellation', links.cancelled_by.status) }}).</p>

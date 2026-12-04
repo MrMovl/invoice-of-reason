@@ -17,7 +17,11 @@
 <p class="flash flash-error" role="alert">Integritätsproblem: {{ problem }}. Aus Backup wiederherstellen.</p>
 {% endif %}
 {% for inv in invoices %}
+{% if inv.outside %}
+<p class="flash flash-ok">Rechnung {{ inv.number }} aus diesem Angebot erstellt (außerhalb der Prüfungsjahre).</p>
+{% else %}
 <p class="flash flash-{{ 'warn' if inv.status == 'cancelled' else 'ok' }}">Rechnung <a href="{{ url_for('web.invoice_detail', invoice_id=inv.id) }}">{{ inv.number }}</a> vom {{ inv.issue_date|de_date }} über {{ inv.amount_cents|eur }} aus diesem Angebot erstellt ({{ status_label('', inv.status) }}).</p>
+{% endif %}
 {% endfor %}
 {% if invoices and not invoice_problem and not auditor %}
 <p class="hint">Alle Rechnungen aus diesem Angebot sind storniert; es kann erneut in eine Rechnung übernommen werden.</p>
