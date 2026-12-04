@@ -49,7 +49,7 @@ Reachable at `invoices.example.com` behind a login.
 
 ## Quotes (Angebote)
 
-Issue #24, part A. A quote is not a Buchungsbeleg, but a sent one is an abgesandter Handels- oder
+Issue #24. A quote is not a Buchungsbeleg, but a sent one is an abgesandter Handels- oder
 Geschäftsbrief (§ 147 Abs. 1 Nr. 3 AO), so it is archived like an invoice.
 
 - **Storage:** own tables `quotes` and `quote_events` (migration 10), not `invoices` with another
@@ -82,9 +82,29 @@ Geschäftsbrief (§ 147 Abs. 1 Nr. 3 AO), so it is archived like an invoice.
   (`export.TABLE_DESCRIPTIONS`), `valid_until` as a date, the foreign key
   `quote_events.quote_id -> quotes`, the quote PDFs under `archive/angebote/`, filtered by quote
   date in a year export.
-- **Part B (not built yet):** the "turn into an invoice" button with a two-way link (e.g.
-  `invoices.from_quote_id`, NULL default keeps hashes valid) logged in both histories, plus its
-  foreign key in the export and its steps in 2-anwender.
+
+Part B, turning an accepted quote into an invoice:
+
+- **Flow:** "In Rechnung übernehmen" on an accepted quote opens `/invoices/new?quote=<id>`, the
+  normal invoice form prefilled with customer, service period (parsed back from the printed
+  `service_date`) and positions with their amounts. A hidden `from_quote` field carries the link.
+  Nothing is stored until the form is submitted; `archive.issue_invoice` runs every invoice check
+  (own number from the invoice range, sequence, § 19 turnover limit) as for any invoice.
+- **Link:** `invoices.from_quote_id` (migration 11), NULL for every other invoice. The canonical
+  hash form omits NULL, so existing record hashes and `state_hash` stay valid without a re-seal.
+  Identity field: part of the recreated `invoices_immutable`; trigger `invoices_quote_reference`
+  allows it only on an ordinary invoice and only for an accepted quote.
+- **Histories:** the invoice's `created` event starts with "Aus Angebot <number>" (and both totals
+  when they differ); the quote gets an `invoiced` event "Rechnung <number>", written in the same
+  transaction as the invoice.
+- **More than one invoice per quote:** allowed only when every earlier invoice from it is
+  cancelled (with or without a Stornorechnung), checked by `quotes.invoice_problem`. A cancelled
+  one cannot be reopened while a later invoice from the same quote is not cancelled. So an accepted
+  quote never has two invoices that both count.
+- **Different total:** a non-blocking hint on the form (app.js compares with the quote total) and
+  after creation; no required reason (Steuerberater question 13).
+- **Export:** `invoices.from_quote_id -> quotes` as a second `ForeignKey` of `invoices`; a year
+  export also carries the older quote an exported invoice was created from.
 
 ## Receipts outside the tool
 
@@ -217,12 +237,11 @@ Done:
   summary. Included in verify and backups.
 - GoBD: hash chain over all logs, control log, Z3 export, Programmidentität, retention per record.
 - § 19 UStG: turnover limit monitor with receipts recorded outside the tool.
-- Quotes (Angebote), part A: form, own number range with gap analysis, archived PDF, status with
-  log, list and detail pages.
+- Quotes (Angebote): form, own number range with gap analysis, archived PDF, status with
+  log, list and detail pages, and turning an accepted quote into an invoice (linked both ways).
 
 Later (not built), see docs/GOBD.md for the full list:
 - Off-site backup target (decide: see BACKUP.md options).
-- Quotes part B: turn an accepted quote into an invoice (issue #24).
 - VAT (Regelbesteuerung) once no longer Kleinunternehmer.
 - Issuing e-invoices (ZUGFeRD/XRechnung). B2B e-invoicing obligations apply to
   Kleinunternehmer for receiving only (done); issuing stays optional for them.

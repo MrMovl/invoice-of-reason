@@ -41,7 +41,7 @@ Numbers are stable; they are referenced from PRs, code comments and the question
 | 23 | § 13b in foreign currency | done: hint pointing to the BMF average rate (§ 16 Abs. 6 UStG) |
 | 25 | Business share of mixed expenses | done: percentage per document, only that share is deducted |
 | 26 | Wrong uploads on the expense side | done: own invoices refused, near-duplicate hint, voiding in its own block with a reason each way and a `voided` event, payment data kept (GitHub issue #23) |
-| 27 | Angebote part A | done: own tables `quotes`/`quote_events`, own range `A-YYYY-NNN` with gap analysis, archived write-once PDF with checksum, status log in the hash chain, never in any invoice sum or check, in the Z3 export with their own descriptions and PDFs (GitHub issue #24); **open:** part B, turning a quote into an invoice |
+| 27 | Angebote | done: own tables `quotes`/`quote_events`, own range `A-YYYY-NNN` with gap analysis, archived write-once PDF with checksum, status log in the hash chain, never in any invoice sum or check, in the Z3 export with their own descriptions and PDFs; an accepted quote becomes an invoice through the normal invoice form with all its checks, linked by `invoices.from_quote_id` (exported as a foreign key) and logged in both histories, a second invoice only after the first is cancelled (GitHub issue #24) |
 
 ## What is open
 
@@ -123,6 +123,7 @@ first pass, for the git history:
 | 25 | Business share of mixed expenses | `feat/business-share` |
 | 26 | Wrong uploads on the expense side | `fix/expense-void` |
 | 27 | Angebote part A | `feat/quotes` |
+| 27 | Angebote part B, quote to invoice | `feat/quote-to-invoice` |
 
 ## Questions for the Steuerberater
 
@@ -180,8 +181,9 @@ questions are kept privately outside this repository.
     yet when the quote is written. Is the note useful there (it tells the customer the price is final,
     without VAT), or should it go, or be phrased differently? (#27)
 13. **Quote and later invoice differ.** When an accepted quote is invoiced with other positions or
-    amounts (part B), is the quote with its status and the invoice enough, or should the reason for
-    the difference be recorded? (#27)
+    amounts, is the quote with its status and the invoice enough, or should the reason for the
+    difference be recorded? The tool requires no reason: it shows a non-blocking hint and records
+    both totals in the invoice history; a reason can go into the invoice note. (#27)
 
 ### Decided
 
@@ -201,6 +203,9 @@ questions are kept privately outside this repository.
 - **Expired quotes are only displayed as expired** (issue #24). A status never changes by itself;
   an open quote past its validity date is shown as "Abgelaufen" until someone sets a status, which
   is logged like every other change. (#27)
+- **One counting invoice per quote** (issue #24). An accepted quote can be turned into a new
+  invoice only when every earlier invoice from it is cancelled, e.g. after a mistake corrected by a
+  Stornorechnung. Two invoices that both count for one accepted quote would bill the work twice. (#27)
 - **Cancellation: same number sequence, title "Stornorechnung", document in `invoices`** with a
   negative amount and the refund tracked on it. (#9, CANCELLATION.md)
 
@@ -212,3 +217,4 @@ questions are kept privately outside this repository.
 3. Second review: hotfix #21, cancellation document #9, external receipts #22, currency hint #23.
 4. Wrong uploads on the expense side (#26, GitHub issue #23).
 5. Angebote part A (#27, GitHub issue #24).
+6. Angebote part B: turning an accepted quote into an invoice (#27, GitHub issue #24).

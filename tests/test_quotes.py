@@ -305,7 +305,7 @@ def test_verify_passes_on_a_database_from_before_the_migration(env, monkeypatch)
         assert chain.verify_chains(conn) == []
 
     assert cli.main(["verify"]) == 0  # runs init_db, so this migrates
-    assert db.schema_version(conn) == len(db.MIGRATIONS) == number
+    assert db.schema_version(conn) == len(db.MIGRATIONS) >= number
     assert f"{number}: quotes (Angebote) and their history" in [r[0] for r in conn.execute(
         "SELECT detail FROM system_events WHERE action = 'schema_migration'")]
     assert chain.verify_chains(conn) == []

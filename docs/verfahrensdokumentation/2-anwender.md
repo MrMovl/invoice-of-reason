@@ -325,6 +325,24 @@ geht nur mit Grund. Jede Änderung steht mit altem und neuem Status im Verlauf. 
 Gültigkeitsdatum vorbei und das Angebot noch offen, wird es nur als „Abgelaufen“ angezeigt
 (Filter „Gültigkeit abgelaufen, noch offen“); der Status ändert sich nie von selbst.
 
+**In Rechnung übernehmen:** Bei einem angenommenen Angebot öffnet „In Rechnung übernehmen“ auf der
+Detailseite das normale Rechnungsformular (2.1), vorausgefüllt mit Kunde, Leistungszeitraum und den
+Positionen samt Beträgen. Die Rechnung erhält die nächste Rechnungsnummer (nicht die
+Angebotsnummer) und durchläuft alle Prüfungen einer Rechnung, auch die Umsatzgrenze (2.10). Erst
+„Rechnung erstellen“ stellt sie aus; bis dahin ist nichts gespeichert. Alles im Formular kann
+angepasst werden, z. B. das Leistungsdatum der tatsächlich erbrachten Leistung. Weicht die Summe
+vom Angebot ab, zeigt das Formular einen Hinweis; das ist erlaubt, ein Grund wird nicht verlangt.
+Der Verlauf der Rechnung hält „Aus Angebot …“ fest, bei abweichender Summe mit beiden Beträgen;
+wer den Grund festhalten will, schreibt ihn in die Notiz der Rechnung. Der Verlauf des Angebots
+erhält den Eintrag „In Rechnung übernommen“ mit der Rechnungsnummer. Beide Detailseiten verweisen
+aufeinander.
+
+Ein Angebot führt zu höchstens einer gültigen Rechnung. Eine weitere Rechnung aus demselben Angebot
+ist erst möglich, wenn alle früheren storniert sind (2.3), z. B. nach einem Fehler in der ersten
+Rechnung. Eine so ersetzte, ohne Stornorechnung stornierte Rechnung kann danach nicht wieder auf
+„offen“ gesetzt werden. Offene, abgelehnte und abgelaufene Angebote können nicht übernommen werden;
+sagt der Kunde doch noch zu, zuerst den Status mit Grund auf „Angenommen“ korrigieren.
+
 **Nummernkreis:** Lücken und Nummern außerhalb des Schemas zeigt die Angebotsliste an, getrennt
 von den Rechnungsnummern.
 
