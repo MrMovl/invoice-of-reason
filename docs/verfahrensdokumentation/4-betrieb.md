@@ -24,9 +24,12 @@ Technische Details zu Befehlen: `README.md`, `docs/BACKUP.md`, `docs/EXPORT.md` 
 
 ## 4.2 Zugriffsschutz (Rz. 103)
 
-- Ein Benutzerkonto; Passwort mindestens 12 Zeichen, gespeichert nur als scrypt-Hash.
+- Ein Benutzerkonto des Unternehmers; Passwort mindestens 12 Zeichen, gespeichert nur als
+  scrypt-Hash in der Umgebung (`.env`).
+- Für eine Außenprüfung zusätzlich befristete, nur lesende Prüferzugänge (4.6, Teil 2.15,
+  Teil 3.9), in der Datenbank mit vom Programm erzeugtem Passwort, ebenfalls nur als scrypt-Hash.
 - Sitzung 12 Stunden, Cookies nur über HTTPS, CSRF-Token bei jeder Änderung, Sperre für 15 Minuten
-  nach 5 Fehlversuchen je Client.
+  nach 5 Fehlversuchen je Client; dieselbe Sperre gilt für Anmeldungen mit einem Prüferzugang.
 - Die Sperre zählt je IP-Adresse des Clients, die Caddy dem Programm übergibt; zusätzlich sperrt
   fail2ban wiederholt fehlschlagende Adressen auf Serverebene (4.1).
 - Anmeldungen, Fehlversuche, Abmeldungen und abgewiesene Sitzungen stehen dauerhaft im
@@ -81,9 +84,26 @@ Technische Details zu Befehlen: `README.md`, `docs/BACKUP.md`, `docs/EXPORT.md` 
 
 ## 4.6 Datenzugriff der Finanzbehörde (Rz. 158–178)
 
-- **Z1, unmittelbarer Zugriff:** Der Prüfer erhält am Bildschirm Einsicht in die Weboberfläche
-  (Listen, Filter, Suche, Detailseiten mit Verlauf, Anzeige aller Rechnungen und Belege). Der
-  Unternehmer bedient das Programm; ein eigenes Nur-Lese-Konto gibt es derzeit nicht.
+- **Z1, unmittelbarer Zugriff:** Der Prüfer erhält einen eigenen, nur lesenden Prüferzugang
+  (Teil 2.15) und nutzt die Weboberfläche selbst: Listen, Filter, Suche, Detailseiten mit Verlauf,
+  Anzeige und Herunterladen aller Rechnungen, Angebote und Belege, Jahre und Anlage EÜR,
+  Kontrollprotokoll, auf Wunsch beschränkt auf die geprüften Jahre. Ändern kann er nichts (Teil
+  3.9). Alternativ bedient der Unternehmer das Programm, und der Prüfer sieht am Bildschirm zu.
+  Ablauf:
+  1. Zugang anlegen (Seite „Prüferzugänge“ unter Backups oder `invoices auditor-create NAME
+     --until JJJJ-MM-TT --years JJJJ,JJJJ`): Benutzername je Prüfung neu, „Gültig bis“ auf das
+     geplante Ende der Prüfung (höchstens 90 Tage), Prüfungsjahre wie in der Prüfungsanordnung.
+  2. Das Passwort wird nur einmal angezeigt. Benutzername und Passwort getrennt übergeben, das
+     Passwort persönlich oder auf einem zweiten Weg (z. B. Benutzername per E-Mail, Passwort am
+     Telefon oder auf Papier), nie zusammen in einer E-Mail. Das Passwort nicht selbst aufbewahren;
+     geht es verloren, Zugang widerrufen und einen neuen anlegen.
+  3. Vorab einen Datenexport der Prüfungsjahre erzeugen (Z3, unten), wenn der Prüfer ihn über den
+     Zugang herunterladen soll.
+  4. Nach dem Ende der Prüfung den Zugang widerrufen (Seite „Prüferzugänge“ oder
+     `invoices auditor-revoke NAME --reason "Prüfung beendet"`). Spätestens am Tag nach „Gültig
+     bis“ sperrt das Programm ihn von selbst. Eine laufende Sitzung endet mit der nächsten Anfrage.
+  5. Anlegen, Widerruf und Ablauf stehen im Verlauf der Prüferzugänge, jede Anmeldung des Prüfers
+     im Anmeldeprotokoll (Konto und Rolle `auditor`). Prüfung und Zugang in Teil 6 vermerken.
 - **Z2, mittelbarer Zugriff (Rz. 166 in der Fassung vom 14.07.2025):** Der Unternehmer wertet die
   Daten mit den vorhandenen Filtern und Suchen nach Vorgabe des Prüfers aus und stellt das Ergebnis
   entweder am Bildschirm zur Einsicht (Nur-Lesezugriff) oder in maschinell auswertbarer Form zur

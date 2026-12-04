@@ -167,9 +167,10 @@ append-only, hash chain); page "Anmeldeprotokoll" (`/anmeldungen`, linked from B
 
 - **Events:** `login_ok`, `login_failed`, `login_locked` (attempt during the 15-minute lockout,
   password not checked), `logout`, `session_rejected` (cookie with a bad signature),
-  `session_expired` (only when a browser still sends an expired cookie; usually it drops it).
-- **Columns:** UTC time, `account` and `role` from `auth.account_role` (owner now; the read-only
-  auditor login of item 11 adds its account there and is logged without schema change), IP
+  `session_expired` (only when a browser still sends an expired cookie; usually it drops it),
+  `session_ended` (an auditor session whose account was revoked or has expired).
+- **Columns:** UTC time, `account` and `role` from `auth.account_role` (`owner`, or `auditor` for
+  the read-only auditor accounts below), IP
   shortened to /24 or /48, user agent cut to 120 characters, `count`, `first_at`, `detail`.
   Never a password; a username only when it is a known account (a mistyped name may be a
   password).
@@ -184,6 +185,35 @@ append-only, hash chain); page "Anmeldeprotokoll" (`/anmeldungen`, linked from B
 - **Hint:** 10 or more failed or refused attempts since the previous successful login show a
   warning after login and on the page.
 - **Not in the Z3 export** (`export.NOT_EXPORTED`), but in every backup.
+
+## Auditor login (Z1)
+
+GOBD.md item 11. Read-only access for a Prüfer during an Außenprüfung (GoBD Rz. 165).
+
+- **Accounts:** `auditors.py`, tables `auditor_accounts` (written once, never changed or deleted)
+  and `auditor_events` (`created`, then at most one `revoked` or `expired`; append-only, hash chain,
+  `state_hash` over the account row), migration 14. The owner creates an account with
+  `invoices auditor-create NAME --until YYYY-MM-DD [--years 2024,2025]` or on the page
+  "Prüferzugänge" (`/pruefer`, linked from Backups): last valid day required, at most 90 days
+  ahead; password generated (`secrets.token_urlsafe(18)`), shown once, stored as a scrypt hash.
+  Revoke with `invoices auditor-revoke NAME` or on the page; `invoices auditors` lists them. An
+  expiry is written when first noticed (app start, login, request, page, CLI, `verify`). Not in the
+  Z3 export. The owner account stays configured in the environment.
+- **Role check:** one `before_app_request` (`web.role_check`). Deny by default: an auditor reaches
+  only `web.AUDITOR_ENDPOINTS` with GET/HEAD, plus POST on `web.logout`; everything else is 403
+  before the view runs. Each request re-checks the account, so a revoked or expired one loses its
+  session on the next request (`session_ended`). `tests/test_auditor.py` walks `app.url_map`, and
+  checks that nothing in the database or on disk changes.
+- **Audited years:** `web._scope(table)` adds one SQL condition to lists and to `_get_invoice`,
+  `_get_expense`, `_get_quote` (404 outside). Invoices by issue or payment date, expenses by booking
+  or document date, quotes by date or as the quote of an invoice in scope, external receipts by
+  date. Lists redirect to one audited year at a time so every sum stays inside; "Jahre" and the
+  Anlage EÜR only for those years.
+- **Templates:** a banner "Prüferzugang (nur lesen), gültig bis …" on every page, write controls
+  hidden, expense fields disabled. The server check is what counts.
+- **Z3 for the auditor:** no export creation (writes a file and a control run); download of the
+  owner's existing exports on "Kontrollprotokoll" (`/kontrollprotokoll`), for audited years only
+  the yearly exports of those years.
 
 ## Cancellation documents
 
@@ -280,7 +310,8 @@ Off-site target is intentionally left open; the backup directory is the pickup p
 
 ## Security
 
-- Single user, scrypt password hash from env, 12h session, Secure/HttpOnly/SameSite cookies.
+- One owner account, scrypt password hash from env, 12h session, Secure/HttpOnly/SameSite cookies.
+  Read-only auditor accounts in the database (see above), refused everywhere but an allowlist.
 - CSRF token on every POST, login throttle (5 failures -> 15 min lock per client IP).
 - Strict CSP, no inline scripts, `X-Frame-Options: DENY`, `no-store` on authenticated pages.
 - Port bound to loopback only; Caddy is the only ingress. Client IP from `X-Real-IP`, which Caddy
@@ -315,6 +346,7 @@ Done:
 - Year lock after the EÜR is filed: "Jahre" page and CLI, reason required each way, triggers.
 - Anlage EÜR lines per year with drill-down and in the export, reconciled with the overview.
 - Persistent login log (append-only, hash chain, shortened IPs, flood cap) with a filterable page.
+- Read-only auditor login (Z1) with expiry, optional audited years, revocation, central allowlist.
 
 Later (not built), see docs/GOBD.md for the full list:
 - Off-site backup target (decide: see BACKUP.md options).

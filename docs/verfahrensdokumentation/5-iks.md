@@ -9,6 +9,7 @@ entsprechend der Unternehmensgröße (Rz. 15).
 | Kontrolle | Zweck | Wann | Nachweis |
 |---|---|---|---|
 | Zugangskontrolle | nur berechtigter Zugriff | jede Anfrage | Anmeldung erforderlich (Teil 4.2) |
+| Prüferzugang nur lesend (Z1) | ein Prüfer sieht nur die freigegebenen Seiten und Jahre und kann nichts ändern; ein Zugang endet sicher | jede Anfrage eines Prüfers; beim Anlegen, Widerrufen und Ablauf | zentrale Rechteprüfung mit Freigabeliste (Teil 3.9), Test über alle Endpunkte; Ablaufdatum höchstens 90 Tage, Prüfung des Zugangs bei jeder Anfrage; `auditor_events` (nur anfügbar, Hash-Kette); Anmeldungen im Anmeldeprotokoll mit Rolle `auditor` |
 | Anmeldeprotokoll | Zugriffe und Angriffsversuche bleiben nachvollziehbar | jede Anmeldung, jeder Fehlversuch, jede Abmeldung, jede abgewiesene Sitzung | `login_events` (nur anfügbar, Hash-Kette, Teil 3.2), Seite „Anmeldeprotokoll“ mit Filtern; Hinweis bei der Anmeldung und auf der Seite, wenn seit der vorherigen Anmeldung 10 oder mehr Versuche fehlgeschlagen sind |
 | Eingabeprüfung | plausible Daten | bei jeder Eingabe | Fehlermeldung; ungültige Daten werden nicht gespeichert (Beträge > 0, max. 2 Nachkommastellen, gültige Daten, Pflichtfelder, Leistungszeitraum) |
 | Storno mit Dokument | Der Kunde erhält ein Dokument, das eindeutig auf die Rechnung verweist (Rz. 64) | bei jedem Storno einer versandten Rechnung | Stornorechnung mit Nummer, Verweis und Grund; Verlaufseinträge in beiden Richtungen |
@@ -40,7 +41,7 @@ entsprechend der Unternehmensgröße (Rz. 15).
 | Konfigurationshistorie | Nachvollziehbarkeit von Einstellungen | Start, vor jeder Rechnung | `system_events` (`config_changed`) |
 
 Das Kontrollprotokoll (`control_runs`) ist nur anfügbar, Teil der Hash-Kette und auf der
-Backups-Seite einsehbar.
+Backups-Seite einsehbar, für einen Prüfer auf der Seite „Kontrollprotokoll“.
 
 ## 5.2 Organisatorische Kontrollen des Unternehmers
 
@@ -53,6 +54,7 @@ Backups-Seite einsehbar.
 | Kontrollprotokoll auf fehlgeschlagene Sicherungen prüfen | monatlich | Einträge `backup` |
 | Anmeldeprotokoll durchsehen: jede Anmeldung eine eigene (Zeit, Netz, Browser), keine Anmeldung zu einer Zeit, in der nicht gearbeitet wurde, Häufungen von Fehlversuchen; bei einer fremden Anmeldung Passwort und `INVOICES_SECRET_KEY` wechseln und den Vorfall in Teil 6 festhalten | monatlich; sofort, wenn der Hinweis auf viele Fehlversuche erscheint | Seite „Anmeldeprotokoll“; Vorfälle in Teil 6 |
 | Wiederherstellungstest einer auswärtigen Sicherung | jährlich | Eintrag `restore_test` |
+| Prüferzugänge: nach jeder Außenprüfung widerrufen; Liste durchsehen, dass kein Zugang länger aktiv ist als nötig; Anmeldungen des Prüfers im Anmeldeprotokoll durchsehen | nach jeder Prüfung; monatlich mit dem Anmeldeprotokoll | Seite „Prüferzugänge“ mit Verlauf, `invoices auditors`; Vermerk in Teil 6 |
 | Verfahrensdokumentation mit dem eingesetzten Programm abgleichen (Rz. 101) | bei jeder Programmänderung und jährlich | git-Historie dieser Dokumentation |
 | Nach dem Jahresende: Einnahmen und Ausgaben des Jahres exportieren und mit der EÜR abstimmen; auf der Seite „Anlage EÜR“ nicht zugeordnete Kategorien klären, bevor die Zeilen übertragen werden | jährlich | Export im Kontrollprotokoll, `euer_zeilen.csv` |
 | Jahr nach Abgabe der EÜR abschließen (Teil 2.13); ein wieder geöffnetes Jahr nach der Korrektur wieder abschließen und die Änderung mit der Steuerberatung klären | jährlich nach der Abgabe; bei jedem Wiederöffnen | `locked_years`, Systemprotokoll `year_locked`/`year_unlocked` |

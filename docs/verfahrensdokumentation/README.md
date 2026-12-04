@@ -43,12 +43,12 @@ nennt die Punkte, die dort beantwortet werden müssen.
 
 ## Stand
 
-Diese Fassung beschreibt den Stand nach Umsetzung der Punkte 1–5, 7–10, 12–14 sowie 16–23 aus
+Diese Fassung beschreibt den Stand nach Umsetzung der Punkte 1–5, 7–14 sowie 16–23 aus
 `docs/GOBD.md`: Änderungsprotokoll, Programmidentität, Kontrollprotokoll, Datenexport, Empfang von
 E-Rechnungen, Vollständigkeits- und Fristenprüfungen, Hash-Kette, Stornorechnung, Jahressperre nach
-Abgabe der EÜR, Zuordnung zur Anlage EÜR, Anmeldeprotokoll, Umsatzgrenzen des § 19 UStG mit
+Abgabe der EÜR, Zuordnung zur Anlage EÜR, Anmeldeprotokoll, nur lesender Prüferzugang (Z1),
+Umsatzgrenzen des § 19 UStG mit
 außerhalb erfassten Umsätzen, § 13b-Kennzeichnung und Anlagegüter.
 
 Dort offene Punkte sind hier nicht beschrieben, solange sie nicht umgesetzt sind: die Auslagerung
-der Datensicherung (Teil 4.4 nennt sie als offen), das Ausstellen von E-Rechnungen und ein eigener
-Nur-Lese-Zugang für Prüfer.
+der Datensicherung (Teil 4.4 nennt sie als offen) und das Ausstellen von E-Rechnungen.
