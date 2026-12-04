@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 from decimal import Decimal
@@ -27,7 +28,8 @@ from flask import (
 )
 from markupsafe import Markup
 
-from . import archive, auth, backup, chain, db, einvoice, euer, expenses, export, quotes, system, turnover, yearlock
+from . import (archive, auth, backup, chain, db, einvoice, euer, expenses, export, loginlog, quotes, system, turnover,
+               yearlock)
 from .config import ConfigError, load_sender
 from .pdf import LayoutOverflowError, format_amount, format_date
 
@@ -193,24 +195,47 @@ def _safe_next(target: str | None) -> str:
 def login():
     if request.method == "POST":
         key = auth.client_key()
+        username = request.form.get("username", "")
+        # Only a known account name is logged; anything else may be a mistyped password.
+        role = auth.account_role(username)
+        account = username if role else ""
         if auth.throttle.locked(key):
+            auth.log_event("login_locked", account=account, role=role or "")
             flash("Zu viele Fehlversuche. Bitte 15 Minuten warten.", "error")
             return render_template("login.html"), 429
-        username = request.form.get("username", "")
         password = request.form.get("password", "")
         if auth.check_credentials(username, password):
             auth.throttle.reset(key)
-            auth.login_user(username)
+            auth.login_user(username, role)
+            auth.log_event("login_ok", account=account, role=role)
+            _failure_hint()
             return redirect(_safe_next(request.args.get("next")))
         auth.throttle.fail(key)
         auth.log_failed_login(key)
+        auth.log_event("login_failed", account=account, role=role or "")
         flash("Benutzername oder Passwort falsch.", "error")
         return render_template("login.html"), 401
     return render_template("login.html")
 
 
+def _failure_hint() -> None:
+    """After a login, point to the login log when many attempts failed since the previous one."""
+    try:
+        failures = loginlog.failures_since_previous_login(get_db())
+    except Exception as e:  # noqa: BLE001 - never break a login over the hint
+        print(f"login log read failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+        return
+    if failures >= loginlog.FAILURE_HINT_THRESHOLD:
+        flash(Markup('{} fehlgeschlagene Anmeldeversuche seit der vorherigen Anmeldung. '
+                     '<a href="{}">Anmeldeprotokoll ansehen</a>.').format(failures, url_for("web.login_log")),
+              "warn")
+
+
 @bp.post("/logout")
 def logout():
+    user = session.get("user")
+    if user:
+        auth.log_event("logout", account=user, role=session.get("role") or auth.account_role(user) or "")
     session.clear()
     return redirect(url_for("web.login"))
 
@@ -1018,6 +1043,33 @@ def backup_list():
                            quote_count=quotes.count(conn),
                            control_labels=CONTROL_LABELS, exports=export.list_exports(settings()),
                            export_years=export.export_years(conn))
+
+
+@bp.get("/anmeldungen")
+@auth.login_required
+def login_log():
+    current_app.extensions["login_log"].flush()
+    conn = get_db()
+    event = request.args.get("event", "")
+    event = event if event in loginlog.EVENT_LABELS else ""
+    date_from = _iso_date_arg("von")
+    date_to = _iso_date_arg("bis")
+    rows = loginlog.recent(conn, event, date_from, date_to, limit=LOGIN_LOG_LIMIT)
+    return render_template("login_log.html", rows=rows, event=event, date_from=date_from, date_to=date_to,
+                           event_labels=loginlog.EVENT_LABELS, limit=LOGIN_LOG_LIMIT,
+                           failures=loginlog.failures_since_previous_login(conn),
+                           threshold=loginlog.FAILURE_HINT_THRESHOLD)
+
+
+LOGIN_LOG_LIMIT = 200
+
+
+def _iso_date_arg(name: str) -> str:
+    value = request.args.get(name, "")
+    try:
+        return date.fromisoformat(value).isoformat() if value else ""
+    except ValueError:
+        return ""
 
 
 @bp.post("/backups")
