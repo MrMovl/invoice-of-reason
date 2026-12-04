@@ -115,7 +115,9 @@ Freitext zu einer Rechnung. Jede Änderung wird mit altem und neuem Text protoko
 2. Das Programm speichert die Datei unverändert im Archiv (Prüfsumme, schreibgeschützt), vergibt
    die Belegnummer (fortlaufende id) und lehnt eine bereits hochgeladene identische Datei ab.
    Abgelehnt wird auch eine eigene Ausgangsrechnung, die das Programm schon archiviert hat (gleiche
-   Prüfsumme); die Meldung verweist auf diese Rechnung. Eine Einnahme ist keine Ausgabe.
+   Prüfsumme); die Meldung verweist auf diese Rechnung. Eine Einnahme ist keine Ausgabe. Wurde
+   eine eigene Rechnung vor Einführung dieser Prüfung als Beleg erfasst, meldet die Ausgabenliste
+   das, ebenso `invoices verify` (als Hinweis im Kontrollprotokoll), bis der Beleg verworfen ist.
 3. Werte werden automatisch vorgeschlagen, in dieser Reihenfolge:
    - E-Rechnung als XML (XRechnung, UBL oder CII): Werte aus den strukturierten Daten.
    - PDF mit eingebetteter E-Rechnung (ZUGFeRD/Factur-X): Werte aus dem eingebetteten XML.
@@ -138,8 +140,9 @@ Freitext zu einer Rechnung. Jede Änderung wird mit altem und neuem Text protoko
    zeigt die Detailseite einen Hinweis mit Verweis auf diesen Beleg (beim Hochladen mehrerer
    Dateien auch eine Meldung je Datei). Das fängt ein erneut heruntergeladenes PDF ab, dessen Bytes
    sich unterscheiden und das die Prüfsumme deshalb nicht erkennt. Nur ein Hinweis: zwei echte
-   Käufe mit gleichem Betrag am selben Tag sind möglich. Ist es derselbe Beleg, wird der neue
-   verworfen (2.7).
+   Käufe mit gleichem Betrag am selben Tag sind möglich. Ist es derselbe Beleg, wird die spätere
+   Erfassung (höhere Belegnummer) verworfen (2.7); der Hinweis nennt sie. Der Filter „Nur mögliche
+   Doppelerfassungen“ der Ausgabenliste zeigt alle betroffenen Belege.
 
 ## 2.6 Beleg prüfen und kontieren
 
@@ -215,9 +218,9 @@ im Status-Feld des Buchungsformulars ist „Verworfen“ nicht wählbar.
 - **Kein Storno-Dokument:** Der Beleg stammt von einem Dritten und geht an niemanden; das Programm
   erzeugt kein Dokument über die Rechnung eines anderen.
 - **Zurückholen:** Im selben Abschnitt „Verwerfen aufheben“, nur wenn das Verwerfen ein Irrtum war,
-  wieder mit eigenem Grund (Notiz und Verlaufseintrag `unvoided`). Der Beleg kommt als „Bezahlt“
-  zurück, wenn eine Zahlungsart gespeichert ist, sonst als „Offen“; fehlen Buchungsdaten, ist er
-  wieder „zu prüfen“.
+  wieder mit eigenem Grund (Notiz und Verlaufseintrag `unvoided`). Der Beleg erhält den Status
+  zurück, den er vor dem Verwerfen hatte (aus dem Verlauf). War er davor noch nicht geprüft oder
+  fehlen Buchungsdaten, ist er wieder „zu prüfen“.
 
 Die üblichen Fälle:
 
@@ -250,7 +253,8 @@ Die üblichen Fälle:
   Anmeldung. Die an das Finanzamt gezahlte Steuer wird anschließend als gewöhnliche Ausgabe erfasst.
 - Ausgabenliste: Filter „Nur § 13b UStG“; markierte Belege tragen das Kennzeichen „§ 13b“.
 - Ausgabenliste: Filter nach Jahr (Zahlungsdatum, sonst Rechnungsdatum, sonst Upload), Status,
-  Kategorie, „zu prüfen“; Zahl der verworfenen Belege mit Link auf den Filter; Volltextsuche in Lieferant, Nummer, Kategorie, Notiz, Dateiname und
+  Kategorie, „zu prüfen“, „Nur mögliche Doppelerfassungen“; Zahl der verworfenen Belege des Jahres
+  (unabhängig von den übrigen Filtern) mit Link auf den Filter; Volltextsuche in Lieferant, Nummer, Kategorie, Notiz, Dateiname und
   Belegtext.
 
 ## 2.9 Import einer vor dem Programm erstellten Rechnung

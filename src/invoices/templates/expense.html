@@ -34,7 +34,8 @@
     <li><a href="{{ url_for('web.expense_detail', expense_id=d.id) }}">Beleg {{ d.id }}</a>: {{ d.vendor or '–' }}{% if d.invoice_number %}, {{ d.invoice_number }}{% endif %}{% if d.amount_cents %}, {{ d.amount_cents|eur }}{% endif %}{% if d.expense_date %}, {{ d.expense_date|de_date }}{% endif %} ({{ d.reason }})</li>
     {% endfor %}
   </ul>
-  <p>Ist es derselbe Beleg, diesen hier verwerfen (unten). Zwei echte Käufe mit gleichem Betrag am selben Tag sind möglich; dann einfach speichern.</p>
+  {% set later = duplicates|selectattr('id', 'gt', exp.id)|list %}
+  <p>Ist es derselbe Beleg, wird die spätere Erfassung verworfen, die mit der höheren Belegnummer: {% if later %}hier also nicht dieser Beleg, sondern Beleg {{ later|map(attribute='id')|join(', ') }}{% else %}also dieser Beleg (Abschnitt „Verwerfen“){% endif %}. Zwei echte Käufe mit gleichem Betrag am selben Tag sind möglich; dann einfach speichern.</p>
 </div>
 {% endif %}
 
@@ -118,7 +119,7 @@
 
     <h2 id="verwerfen">Verwerfen</h2>
     {% if exp.status == 'void' %}
-    <p><span class="badge badge-void">Verworfen</span>{% if void_event %} am {{ void_event.at[:10]|de_date }}. <span class="muted">{{ void_event.detail }}</span>{% endif %}</p>
+    <p><span class="badge badge-void">Verworfen</span>{% if void_event %} am {{ void_event.at|local_date }}. <span class="muted">{{ void_event.detail }}</span>{% endif %}</p>
     <p class="hint">Der Beleg bleibt archiviert und im Datenexport, zählt aber nicht zu den Ausgaben.</p>
     <details>
       <summary>Verwerfen aufheben</summary>

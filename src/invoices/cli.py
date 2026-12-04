@@ -45,8 +45,14 @@ def cmd_verify(_args) -> int:
     for number, problem in problems:
         print(f"FEHLER {number}: {problem}", file=sys.stderr)
     summary = f"{count} Rechnungen und {expense_count} Belege geprüft"
+    # Findings about content, not integrity: they go into the control log, but do not fail the run.
+    findings = expenses.own_invoice_findings(conn)
+    for finding in findings:
+        print(f"HINWEIS: {finding}", file=sys.stderr)
+    if findings:
+        summary += "; Hinweise: " + " ".join(findings)
     if problems:
-        system.control_run(conn, "verify", False, "; ".join(f"{n}: {p}" for n, p in problems))
+        system.control_run(conn, "verify", False, "; ".join([f"{n}: {p}" for n, p in problems] + findings))
     else:
         system.control_run(conn, "verify", True, summary)
         print(f"OK: {summary}.")

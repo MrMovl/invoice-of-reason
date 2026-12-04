@@ -22,6 +22,10 @@
       <option value="">Alle Belege</option>
       <option value="1" {{ 'selected' if rc }}>Nur § 13b UStG</option>
     </select>
+    <select name="dup" aria-label="Mögliche Doppelerfassung">
+      <option value="">Alle Belege</option>
+      <option value="1" {{ 'selected' if dup }}>Nur mögliche Doppelerfassungen</option>
+    </select>
     <select name="asset" aria-label="Anlagegüter">
       <option value="">Alle Arten</option>
       <option value="1" {{ 'selected' if asset }}>Nur Anlagegüter</option>
@@ -39,6 +43,10 @@
   <button class="btn btn-primary" type="submit">Hochladen</button>
   <p class="hint">Betrag, Datum, Rechnungsnummer und Lieferant werden aus E-Rechnungen (XRechnung, ZUGFeRD/Factur-X) und PDFs mit Text automatisch gelesen. Fotos und Scans bitte von Hand ergänzen. Belege werden unveränderbar archiviert.</p>
 </form>
+
+{% for message in own_invoices %}
+<p class="flash flash-error" role="alert">{{ message }}</p>
+{% endfor %}
 
 <dl class="stats">
   <div><dt>Belege</dt><dd>{{ totals.count }}</dd></div>

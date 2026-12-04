@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import date
+from datetime import date, datetime
 from functools import lru_cache
 from decimal import Decimal
 from pathlib import Path
@@ -81,6 +81,12 @@ def eur_filter(cents: int) -> str:
 @bp.app_template_filter("de_date")
 def de_date_filter(iso: str | None) -> str:
     return format_date(date.fromisoformat(iso)) if iso else ""
+
+
+@bp.app_template_filter("local_date")
+def local_date_filter(timestamp: str | None) -> str:
+    """A logged UTC timestamp as the server's local date, the date a note written then carries."""
+    return format_date(datetime.fromisoformat(timestamp).astimezone().date()) if timestamp else ""
 
 
 @bp.app_template_filter("money")
@@ -482,6 +488,7 @@ def expense_list():
     status = request.args.get("status", "")
     category = request.args.get("category", "")
     review = request.args.get("review", "")
+    dup = request.args.get("dup", "")
     rc = request.args.get("rc", "")
     asset = request.args.get("asset", "")
     q = request.args.get("q", "").strip()
@@ -504,6 +511,8 @@ def expense_list():
         params.append(category)
     if review:
         where.append("reviewed = 0 AND status != 'void'")
+    if dup:
+        where.append(expenses.near_duplicate_sql())
     if q:
         where.append("(vendor LIKE ? OR invoice_number LIKE ? OR category LIKE ? OR notes LIKE ?"
                      " OR original_filename LIKE ? OR doc_text LIKE ?)")
@@ -518,12 +527,17 @@ def expense_list():
         "paid": sum(r["amount_cents"] or 0 for r in rows if r["status"] == "paid"),
         "open": sum(r["amount_cents"] or 0 for r in rows if r["status"] == "open"),
         "to_review": sum(1 for r in rows if not r["reviewed"] and r["status"] != "void"),
-        "void": sum(1 for r in rows if r["status"] == "void"),
+        # Only the year filter applies: the count says how many voided documents exist, even
+        # while another status or a search is selected.
+        "void": conn.execute(
+            "SELECT COUNT(*) FROM expenses WHERE status = 'void'"
+            + (f" AND substr({booked}, 1, 4) = ?" if year else ""), (year,) if year else ()).fetchone()[0],
     }
     late = {r["id"] for r in rows if expenses.review_overdue(r)}
     return render_template("expenses.html", rows=rows, years=years, year=year, status=status,
                            category=category, categories=_categories(conn), review=review,
                            q=q, totals=totals, late=late, review_days=expenses.REVIEW_DAYS, rc=rc, asset=asset,
+                           dup=dup, own_invoices=expenses.own_invoice_findings(conn),
                            rc_summary=expenses.reverse_charge_summary(
                                conn, int(year) if re.fullmatch(r"\d{4}", year) else date.today().year))
 
