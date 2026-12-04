@@ -7,7 +7,7 @@
   <div class="actions">
     <a class="btn" href="{{ url_for('web.invoice_pdf', invoice_id=inv.id, inline=1) }}" target="_blank" rel="noopener">Ansehen</a>
     <a class="btn btn-primary" href="{{ url_for('web.invoice_pdf', invoice_id=inv.id) }}">PDF herunterladen</a>
-    {% if not storno %}<a class="btn" href="{{ url_for('web.invoice_new', **{'from': inv.id}) }}">Als Vorlage</a>{% endif %}
+    {% if not storno and not auditor %}<a class="btn" href="{{ url_for('web.invoice_new', **{'from': inv.id}) }}">Als Vorlage</a>{% endif %}
   </div>
 </div>
 
@@ -55,6 +55,10 @@
   </section>
 
   <section class="card">
+    {% if auditor %}
+    <h2>Notizen</h2>
+    <p class="pre">{{ inv.notes or '–' }}</p>
+    {% else %}
     {% if storno %}
     <h2>Erstattung</h2>
     {% if inv.status == 'cancelled' %}
@@ -123,6 +127,7 @@
       <textarea name="notes" rows="3" maxlength="2000">{{ inv.notes }}</textarea>
       <button class="btn" type="submit">Notiz speichern</button>
     </form>
+    {% endif %}
   </section>
 
   <section class="card">

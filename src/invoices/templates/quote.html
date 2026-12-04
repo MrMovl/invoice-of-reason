@@ -6,8 +6,10 @@
   <div class="actions">
     <a class="btn" href="{{ url_for('web.quote_pdf', quote_id=quote.id, inline=1) }}" target="_blank" rel="noopener">Ansehen</a>
     <a class="btn btn-primary" href="{{ url_for('web.quote_pdf', quote_id=quote.id) }}">PDF herunterladen</a>
+    {% if not auditor %}
     <a class="btn" href="{{ url_for('web.quote_new', **{'from': quote.id}) }}">Als Vorlage</a>
     {% if not invoice_problem %}<a class="btn btn-primary" href="{{ url_for('web.invoice_new', quote=quote.id) }}">In Rechnung übernehmen</a>{% endif %}
+    {% endif %}
   </div>
 </div>
 
@@ -17,11 +19,11 @@
 {% for inv in invoices %}
 <p class="flash flash-{{ 'warn' if inv.status == 'cancelled' else 'ok' }}">Rechnung <a href="{{ url_for('web.invoice_detail', invoice_id=inv.id) }}">{{ inv.number }}</a> vom {{ inv.issue_date|de_date }} über {{ inv.amount_cents|eur }} aus diesem Angebot erstellt ({{ status_label('', inv.status) }}).</p>
 {% endfor %}
-{% if invoices and not invoice_problem %}
+{% if invoices and not invoice_problem and not auditor %}
 <p class="hint">Alle Rechnungen aus diesem Angebot sind storniert; es kann erneut in eine Rechnung übernommen werden.</p>
 {% endif %}
 {% if expired %}
-<p class="flash flash-warn">Die Gültigkeit ist am {{ quote.valid_until|de_date }} abgelaufen. Der Status bleibt „Offen“, bis er hier geändert wird.</p>
+<p class="flash flash-warn">Die Gültigkeit ist am {{ quote.valid_until|de_date }} abgelaufen. Der Status bleibt „Offen“, bis er{% if auditor %} geändert{% else %} hier geändert{% endif %} wird.</p>
 {% endif %}
 
 <div class="detail-grid">
@@ -54,6 +56,10 @@
   </section>
 
   <section class="card">
+    {% if auditor %}
+    <h2>Notizen</h2>
+    <p class="pre">{{ quote.notes or '–' }}</p>
+    {% else %}
     <h2>Status</h2>
     {% if quote.status == 'open' %}
     <form method="post" action="{{ url_for('web.quote_status', quote_id=quote.id) }}" class="row">
@@ -87,6 +93,7 @@
       <textarea name="notes" rows="3" maxlength="2000">{{ quote.notes }}</textarea>
       <button class="btn" type="submit">Notiz speichern</button>
     </form>
+    {% endif %}
   </section>
 
   <section class="card">

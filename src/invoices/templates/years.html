@@ -26,7 +26,8 @@
       <td class="num">{{ r.cash.expenses|eur }}</td>
       <td class="num {{ 'negative' if r.cash.surplus_before_afa < 0 }}">{{ r.cash.surplus_before_afa|eur }}</td>
       <td>
-        {% if r.state and r.state.action == 'lock' %}
+        {% if auditor %}
+        {% elif r.state and r.state.action == 'lock' %}
         <details>
           <summary>Wieder öffnen</summary>
           <form method="post" action="{{ url_for('web.year_unlock') }}" class="form-grid">

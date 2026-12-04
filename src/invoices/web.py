@@ -28,8 +28,8 @@ from flask import (
 )
 from markupsafe import Markup
 
-from . import (archive, auth, backup, chain, db, einvoice, euer, expenses, export, loginlog, quotes, system, turnover,
-               yearlock)
+from . import (archive, auditors, auth, backup, chain, db, einvoice, euer, expenses, export, loginlog, quotes, system,
+               turnover, yearlock)
 from .config import ConfigError, load_sender
 from .pdf import LayoutOverflowError, format_amount, format_date
 
@@ -147,8 +147,120 @@ def inject_globals():
         "current_user": session.get("user"),
         "app_version": system.app_version(),
         # A year unlocked after its EÜR was filed is flagged on every page until it is locked again.
-        "reopened_years": yearlock.reopened(get_db()) if session.get("user") else [],
+        "reopened_years": [r for r in yearlock.reopened(get_db()) if not audit_years() or r["year"] in audit_years()]
+        if session.get("user") else [],
+        "auditor": auditor(),
+        "audit_years": audit_years(),
     }
+
+
+# ── Roles (docs/GOBD.md item 11) ─────────────────────────────────────────
+#
+# The owner may do everything. An auditor (Prüferzugang, Z1) may only read: the role check below
+# is the single place that decides it, before any view runs. Deny by default: an auditor reaches
+# only the endpoints listed here, and only with GET or HEAD; everything else, every POST and every
+# endpoint added later, is refused with 403 until it is listed. Only views that change nothing are
+# listed: no form for a new record (a write control), no backup or export creation, not the login
+# log (opening it writes pending summary rows), not the backups, the account management or the
+# sender data. The one POST is the logout, which ends the auditor's own session and changes no
+# data. tests/test_auditor.py walks the URL map and checks every endpoint against this list.
+AUDITOR_ENDPOINTS = frozenset({
+    "static", "web.healthz", "web.login",
+    "web.index",
+    "web.invoice_list", "web.invoice_detail", "web.invoice_pdf",
+    "web.quote_list", "web.quote_detail", "web.quote_pdf",
+    "web.expense_list", "web.expense_detail", "web.expense_file",
+    "web.external_receipts",
+    "web.year_list", "web.year_euer", "web.year_euer_line",
+    "web.control_log", "web.audit_export_download",
+})
+AUDITOR_POST_ENDPOINTS = frozenset({"web.logout"})
+READ_ONLY = "Der Prüferzugang ist nur lesend: Diese Seite oder Aktion steht ihm nicht zur Verfügung."
+
+
+@bp.before_app_request
+def role_check():
+    if not session.get("user"):
+        return None  # login_required handles it
+    role = auth.session_role()
+    if role == "owner":
+        return None
+    if role == "auditor":
+        user = session["user"]
+        problem = auth.auditor_problem(user)
+        if problem is None:
+            g.auditor = auditors.find(get_db(), user)
+            allowed = AUDITOR_POST_ENDPOINTS if request.method == "POST" else \
+                AUDITOR_ENDPOINTS if request.method in ("GET", "HEAD") else frozenset()
+            if request.endpoint in allowed:
+                return None
+            abort(403, READ_ONLY)
+        # Revoked or expired since the login: the session ends with this request.
+        auth.log_event("session_ended", account=user, role="auditor", detail=problem)
+        session.clear()
+        flash(f"{problem}. Die Sitzung wurde beendet.", "error")
+        return redirect(url_for("web.login"))
+    # A session that is neither the owner's nor an auditor's, e.g. after the owner's name changed.
+    session.clear()
+    return redirect(url_for("web.login"))
+
+
+def auditor() -> auditors.Account | None:
+    return g.get("auditor")
+
+
+def audit_years() -> tuple[str, ...]:
+    """The years an auditor is limited to; empty for the owner and for an auditor of all years."""
+    account = auditor()
+    return account.years if account else ()
+
+
+def _in_years(expr: str, years: tuple[str, ...]) -> tuple[str, list]:
+    return f"substr({expr}, 1, 4) IN ({', '.join('?' for _ in years)})", list(years)
+
+
+def _scope(table: str) -> tuple[str, list]:
+    """SQL condition and parameters limiting `table` to the audited years ("1" without a limit).
+    A record belongs to an audited year when one of its own dates falls into it: an invoice by its
+    date or its payment date (a receipt counts when paid), an expense by its booking date or its
+    document date, a quote by its date, or as the quote an invoice in scope was created from, an
+    external receipt by its date. The same rule decides the lists, detail pages and files."""
+    years = audit_years()
+    if not years:
+        return "1", []
+    if table == "invoices":
+        issued, p1 = _in_years("issue_date", years)
+        paid, p2 = _in_years("paid_date", years)
+        return f"({issued} OR {paid})", p1 + p2
+    if table == "expenses":
+        booked, p1 = _in_years(expenses.booking_date_sql(), years)
+        dated, p2 = _in_years("expense_date", years)
+        return f"({booked} OR {dated})", p1 + p2
+    if table == "quotes":
+        issued, p1 = _in_years("issue_date", years)
+        invoices_sql, p2 = _scope("invoices")
+        return (f"({issued} OR id IN (SELECT from_quote_id FROM invoices WHERE from_quote_id IS NOT NULL"
+                f" AND {invoices_sql}))", p1 + p2)
+    if table == "external_receipts":
+        return _in_years("received_on", years)
+    raise ValueError(table)
+
+
+def _year_choices(found: list[str]) -> list[str]:
+    years = audit_years()
+    return sorted(years, reverse=True) if years else found
+
+
+def _require_audit_year(endpoint: str):
+    """For an auditor limited to some years, the lists show one audited year at a time, so that every
+    sum on them stays within the audit: a missing or other year redirects to the newest audited
+    year. None when the request may go on."""
+    years = audit_years()
+    if years and request.args.get("year", "") not in years:
+        args = request.args.to_dict()
+        args["year"] = years[-1]
+        return redirect(url_for(endpoint, **args))
+    return None
 
 
 @bp.before_app_request
@@ -205,10 +317,19 @@ def login():
             return render_template("login.html"), 429
         password = request.form.get("password", "")
         if auth.check_credentials(username, password):
+            if role == "auditor":
+                # The right password of a revoked or expired account: no guess, so no throttle
+                # count and no fail2ban line, but refused and logged.
+                problem = auth.auditor_problem(username)
+                if problem:
+                    auth.log_event("login_failed", account=account, role=role, detail=problem)
+                    flash(f"{problem}. Bitte an den Inhaber wenden.", "error")
+                    return render_template("login.html"), 403
             auth.throttle.reset(key)
             auth.login_user(username, role)
             auth.log_event("login_ok", account=account, role=role)
-            _failure_hint()
+            if role == "owner":
+                _failure_hint()
             return redirect(_safe_next(request.args.get("next")))
         auth.throttle.fail(key)
         auth.log_failed_login(key)
@@ -252,14 +373,17 @@ def index():
 @bp.get("/invoices")
 @auth.login_required
 def invoice_list():
+    if (forced := _require_audit_year("web.invoice_list")) is not None:
+        return forced
     conn = get_db()
-    years = [r[0] for r in conn.execute(
-        "SELECT DISTINCT substr(issue_date, 1, 4) FROM invoices ORDER BY 1 DESC")]
+    years = _year_choices([r[0] for r in conn.execute(
+        "SELECT DISTINCT substr(issue_date, 1, 4) FROM invoices ORDER BY 1 DESC")])
     year = request.args.get("year", "")
     status = request.args.get("status", "")
     q = request.args.get("q", "").strip()
 
-    where, params = [], []
+    scope, params = _scope("invoices")
+    where = [scope]
     if year:
         where.append("substr(issue_date, 1, 4) = ?")
         params.append(year)
@@ -289,12 +413,14 @@ def invoice_list():
         "cancellations": len(cancellations),
         "refunds_open": -sum(r["amount_cents"] for r in cancellations if r["status"] == "open"),
     }
-    return render_template("list.html", turnover=_turnover(conn), rows=rows, years=years, year=year, status=status,
-                           q=q, totals=totals, today=today,
+    limited = bool(audit_years())
+    return render_template("list.html", turnover=None if limited else _turnover(conn), rows=rows, years=years,
+                           year=year, status=status, q=q, totals=totals, today=today,
                            cash=expenses.cash_summary(conn, year),
                            year_lock=_year_lock(conn, year),
-                           number_findings=archive.number_findings(conn),
-                           receipt_findings=archive.lost_receipt_findings(conn))
+                           number_findings=archive.number_findings(conn, audit_years()),
+                           # Messages naming invoices of any year: not for an auditor limited to some.
+                           receipt_findings=[] if limited else archive.lost_receipt_findings(conn))
 
 
 def _year_lock(conn, year: str):
@@ -439,7 +565,9 @@ def invoice_create():
 
 
 def _get_invoice(invoice_id: int):
-    row = get_db().execute("SELECT * FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
+    # Outside the audited years a record does not exist for the auditor: 404, as for a wrong id.
+    scope, params = _scope("invoices")
+    row = get_db().execute(f"SELECT * FROM invoices WHERE id = ? AND {scope}", (invoice_id, *params)).fetchone()
     if row is None:
         abort(404)
     return row
@@ -526,14 +654,18 @@ def invoice_notes(invoice_id: int):
 @bp.get("/quotes")
 @auth.login_required
 def quote_list():
+    if (forced := _require_audit_year("web.quote_list")) is not None:
+        return forced
     conn = get_db()
-    years = [r[0] for r in conn.execute("SELECT DISTINCT substr(issue_date, 1, 4) FROM quotes ORDER BY 1 DESC")]
+    years = _year_choices(
+        [r[0] for r in conn.execute("SELECT DISTINCT substr(issue_date, 1, 4) FROM quotes ORDER BY 1 DESC")])
     year = request.args.get("year", "")
     status = request.args.get("status", "")
     q = request.args.get("q", "").strip()
     today = date.today().isoformat()
 
-    where, params = [], []
+    scope, params = _scope("quotes")
+    where = [scope]
     if year:
         where.append("substr(issue_date, 1, 4) = ?")
         params.append(year)
@@ -558,7 +690,7 @@ def quote_list():
         "overdue": sum(1 for r in rows if quotes.is_expired(r)),
     }
     return render_template("quotes.html", rows=rows, years=years, year=year, status=status, q=q,
-                           totals=totals, today=today, number_findings=quotes.number_findings(conn))
+                           totals=totals, today=today, number_findings=quotes.number_findings(conn, audit_years()))
 
 
 def _quote_form_defaults(conn) -> tuple[dict, list[dict]]:
@@ -622,7 +754,9 @@ def quote_create():
 
 
 def _get_quote(quote_id: int):
-    row = get_db().execute("SELECT * FROM quotes WHERE id = ?", (quote_id,)).fetchone()
+    # Outside the audited years a record does not exist for the auditor: 404, as for a wrong id.
+    scope, params = _scope("quotes")
+    row = get_db().execute(f"SELECT * FROM quotes WHERE id = ? AND {scope}", (quote_id, *params)).fetchone()
     if row is None:
         abort(404)
     return row
@@ -684,7 +818,9 @@ def quote_notes(quote_id: int):
 @auth.login_required
 def external_receipts():
     conn = get_db()
-    rows = conn.execute("SELECT * FROM external_receipts ORDER BY received_on DESC, id DESC").fetchall()
+    scope, params = _scope("external_receipts")
+    rows = conn.execute(f"SELECT * FROM external_receipts WHERE {scope} ORDER BY received_on DESC, id DESC",
+                        params).fetchall()
     years: dict[str, dict] = {}
     for row in rows:
         year = years.setdefault(row["received_on"][:4], {"total": 0, "sources": {}})
@@ -717,10 +853,12 @@ def external_receipt_add():
 @bp.get("/expenses")
 @auth.login_required
 def expense_list():
+    if (forced := _require_audit_year("web.expense_list")) is not None:
+        return forced
     conn = get_db()
     booked = expenses.booking_date_sql()
-    years = [r[0] for r in conn.execute(
-        f"SELECT DISTINCT substr({booked}, 1, 4) FROM expenses ORDER BY 1 DESC")]
+    years = _year_choices([r[0] for r in conn.execute(
+        f"SELECT DISTINCT substr({booked}, 1, 4) FROM expenses ORDER BY 1 DESC")])
     year = request.args.get("year", "")
     status = request.args.get("status", "")
     category = request.args.get("category", "")
@@ -730,7 +868,8 @@ def expense_list():
     asset = request.args.get("asset", "")
     q = request.args.get("q", "").strip()
 
-    where, params = [], []
+    scope, params = _scope("expenses")
+    where = [scope]
     if asset:
         where.append("treatment = ?")
         params.append(expenses.ASSET)
@@ -774,10 +913,16 @@ def expense_list():
     return render_template("expenses.html", rows=rows, years=years, year=year, status=status,
                            category=category, categories=_categories(conn), review=review,
                            q=q, totals=totals, late=late, review_days=expenses.REVIEW_DAYS, rc=rc, asset=asset,
-                           dup=dup, own_invoices=expenses.own_invoice_findings(conn),
+                           dup=dup, own_invoices=[] if audit_years() else expenses.own_invoice_findings(conn),
                            year_lock=_year_lock(conn, year),
                            rc_summary=expenses.reverse_charge_summary(
                                conn, int(year) if re.fullmatch(r"[0-9]{4}", year) else date.today().year))
+
+
+def _visible(table: str, record_id: int) -> bool:
+    scope, params = _scope(table)
+    return get_db().execute(f"SELECT 1 FROM {table} WHERE id = ? AND {scope}", (record_id, *params)).fetchone() \
+        is not None
 
 
 def _categories(conn) -> list[str]:
@@ -834,7 +979,9 @@ def _hint_values(form) -> dict:
 
 
 def _get_expense(expense_id: int):
-    row = get_db().execute("SELECT * FROM expenses WHERE id = ?", (expense_id,)).fetchone()
+    # Outside the audited years a record does not exist for the auditor: 404, as for a wrong id.
+    scope, params = _scope("expenses")
+    row = get_db().execute(f"SELECT * FROM expenses WHERE id = ? AND {scope}", (expense_id, *params)).fetchone()
     if row is None:
         abort(404)
     return row
@@ -873,7 +1020,7 @@ def expense_detail(expense_id: int, form=None):
                            invoice=invoice, invoice_error=invoice_error,
                            review_late=expenses.review_overdue(row), review_days=expenses.REVIEW_DAYS,
                            categories=_categories(conn), next_review=next_review,
-                           duplicates=expenses.near_duplicates(conn, row),
+                           duplicates=[d for d in expenses.near_duplicates(conn, row) if _visible("expenses", d["id"])],
                            void_event=conn.execute(
                                "SELECT * FROM expense_events WHERE expense_id = ? AND action = 'voided'"
                                " ORDER BY id DESC LIMIT 1", (expense_id,)).fetchone()
@@ -959,14 +1106,17 @@ def year_list():
     states = yearlock.latest(conn)
     this_year = date.today().year
     years = sorted(found | set(states) | {str(this_year - 1)}, reverse=True)
+    if audit_years():
+        years = sorted(audit_years(), reverse=True)
     rows = [{"year": y, "state": states.get(y), "last_lock": yearlock.last_lock(conn, y),
              "past": int(y) < this_year,
              "cash": expenses.cash_summary(conn, y)} for y in years]
-    return render_template("years.html", rows=rows, history=yearlock.history(conn), today=date.today().isoformat())
+    history = [r for r in yearlock.history(conn) if not audit_years() or r["year"] in audit_years()]
+    return render_template("years.html", rows=rows, history=history, today=date.today().isoformat())
 
 
 def _euer_year(year: str) -> str:
-    if not re.fullmatch(r"[0-9]{4}", year):
+    if not re.fullmatch(r"[0-9]{4}", year) or (audit_years() and year not in audit_years()):
         abort(404)
     return year
 
@@ -1062,6 +1212,86 @@ def login_log():
 
 
 LOGIN_LOG_LIMIT = 200
+CONTROL_LOG_LIMIT = 200
+
+
+# ── Control log and exports for the auditor (docs/GOBD.md item 11) ───────
+
+
+def _audit_exports() -> list[Path]:
+    """Exports the owner created, for an auditor limited to some years only those of these years.
+    The auditor cannot create one: creating writes a file and a control log entry."""
+    found = export.list_exports(settings())
+    years = audit_years()
+    return [p for p in found if export.EXPORT_RE.match(p.name).group(1) in years] if years else found
+
+
+@bp.get("/kontrollprotokoll")
+@auth.login_required
+def control_log():
+    runs = get_db().execute("SELECT * FROM control_runs ORDER BY id DESC LIMIT ?", (CONTROL_LOG_LIMIT,)).fetchall()
+    return render_template("control_log.html", runs=runs, control_labels=CONTROL_LABELS, exports=_audit_exports(),
+                           limit=CONTROL_LOG_LIMIT)
+
+
+@bp.get("/kontrollprotokoll/exporte/<name>")
+@auth.login_required
+def audit_export_download(name: str):
+    if not export.EXPORT_RE.match(name):
+        abort(404)
+    path = next((p for p in _audit_exports() if p.name == name), None)
+    if path is None or not path.is_file():
+        abort(404)
+    return send_file(path, mimetype="application/zip", as_attachment=True, download_name=name)
+
+
+# ── Auditor accounts, owner only (docs/GOBD.md item 11) ──────────────────
+
+
+def _auditor_page(password: str = "", created=None, form=None, status: int = 200):
+    conn = get_db()
+    auditors.expire_due(conn)
+    today = date.today()
+    return render_template("auditors.html", accounts=auditors.all_accounts(conn), history=auditors.history(conn),
+                           state_labels=auditors.STATE_LABELS, password=password, created=created,
+                           form=form or {"username": f"pruefer-{today.year}",
+                                         "valid_until": (today + timedelta(days=30)).isoformat(), "years": ""},
+                           max_until=(today + timedelta(days=auditors.MAX_DAYS)).isoformat(),
+                           today=today.isoformat(), max_days=auditors.MAX_DAYS), status
+
+
+@bp.get("/pruefer")
+@auth.login_required
+def auditor_list():
+    return _auditor_page()
+
+
+@bp.post("/pruefer")
+@auth.login_required
+def auditor_create():
+    conn = get_db()
+    try:
+        until = auditors.parse_valid_until(request.form.get("valid_until", ""))
+        years = auditors.parse_years(request.form.get("years", ""))
+        username = request.form.get("username", "").strip()
+        password = auditors.create(conn, username, until, years, current_app.config["AUTH_USERNAME"])
+    except archive.ArchiveError as e:
+        flash(str(e), "error")
+        return _auditor_page(form=request.form, status=400)
+    # Shown once on this response, never stored in clear text or put into the session cookie.
+    return _auditor_page(password=password, created=auditors.find(conn, username))
+
+
+@bp.post("/pruefer/<username>/widerrufen")
+@auth.login_required
+def auditor_revoke(username: str):
+    try:
+        auditors.revoke(get_db(), username, request.form.get("reason", ""))
+    except archive.ArchiveError as e:
+        flash(str(e), "error")
+    else:
+        flash(f"Prüferzugang {username} widerrufen. Laufende Sitzungen enden mit der nächsten Anfrage.", "ok")
+    return redirect(url_for("web.auditor_list"))
 
 
 def _iso_date_arg(name: str) -> str:
@@ -1117,6 +1347,7 @@ def export_download(name: str):
 
 
 @bp.app_errorhandler(400)
+@bp.app_errorhandler(403)
 @bp.app_errorhandler(404)
 @bp.app_errorhandler(413)
 @bp.app_errorhandler(500)
