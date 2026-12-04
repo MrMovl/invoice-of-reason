@@ -330,9 +330,11 @@ Detailseite das normale Rechnungsformular (2.1), vorausgefüllt mit Kunde, Leist
 Positionen samt Beträgen. Die Rechnung erhält die nächste Rechnungsnummer (nicht die
 Angebotsnummer) und durchläuft alle Prüfungen einer Rechnung, auch die Umsatzgrenze (2.10). Erst
 „Rechnung erstellen“ stellt sie aus; bis dahin ist nichts gespeichert. Alles im Formular kann
-angepasst werden, z. B. das Leistungsdatum der tatsächlich erbrachten Leistung. Weicht die Summe
-vom Angebot ab, zeigt das Formular einen Hinweis; das ist erlaubt, ein Grund wird nicht verlangt.
-Der Verlauf der Rechnung hält „Aus Angebot …“ fest, bei abweichender Summe mit beiden Beträgen;
+angepasst werden, z. B. das Leistungsdatum der tatsächlich erbrachten Leistung, nur nicht der
+Kunde: Die Rechnung geht an den Kunden des Angebots, ein anderer Name wird abgelehnt. Eine andere
+Anschrift (z. B. nach einem Umzug) ist erlaubt. Weicht die Summe vom Angebot ab, zeigt das Formular
+einen Hinweis; das ist erlaubt, ein Grund wird nicht verlangt. Der Verlauf der Rechnung hält „Aus
+Angebot …“ fest, bei abweichender Summe oder Anschrift mit beiden Werten;
 wer den Grund festhalten will, schreibt ihn in die Notiz der Rechnung. Der Verlauf des Angebots
 erhält den Eintrag „In Rechnung übernommen“ mit der Rechnungsnummer. Beide Detailseiten verweisen
 aufeinander.
@@ -340,8 +342,10 @@ aufeinander.
 Ein Angebot führt zu höchstens einer gültigen Rechnung. Eine weitere Rechnung aus demselben Angebot
 ist erst möglich, wenn alle früheren storniert sind (2.3), z. B. nach einem Fehler in der ersten
 Rechnung. Eine so ersetzte, ohne Stornorechnung stornierte Rechnung kann danach nicht wieder auf
-„offen“ gesetzt werden. Offene, abgelehnte und abgelaufene Angebote können nicht übernommen werden;
-sagt der Kunde doch noch zu, zuerst den Status mit Grund auf „Angenommen“ korrigieren.
+„offen“ gesetzt werden. Solange eine Rechnung aus dem Angebot nicht storniert ist, bleibt das
+Angebot „Angenommen“; sein Status kann erst nach dem Storno korrigiert werden. Offene, abgelehnte
+und abgelaufene Angebote können nicht übernommen werden; sagt der Kunde doch noch zu, zuerst den
+Status mit Grund auf „Angenommen“ korrigieren.
 
 **Nummernkreis:** Lücken und Nummern außerhalb des Schemas zeigt die Angebotsliste an, getrennt
 von den Rechnungsnummern.

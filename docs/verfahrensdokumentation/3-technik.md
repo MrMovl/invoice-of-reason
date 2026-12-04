@@ -35,7 +35,7 @@ Alle Zeitstempel (`created_at`, `updated_at`, `at`) sind UTC im Format ISO 8601
 | `id` | interne laufende Nummer | nein |
 | `kind` | leer = Ausgangsrechnung, `cancellation` = Stornorechnung (2.3) | nein |
 | `cancels_invoice_id` | bei einer Stornorechnung die `id` der stornierten Rechnung, sonst leer; genau eine Stornorechnung je Rechnung (eindeutiger Index) | nein |
-| `from_quote_id` | bei einer Rechnung aus einem angenommenen Angebot (2.12) die `id` des Angebots in `quotes`, sonst leer. Nur bei Ausgangsrechnungen und nur auf ein angenommenes Angebot (Trigger `invoices_quote_reference`); eine weitere Rechnung aus demselben Angebot nur, wenn alle früheren storniert sind | nein |
+| `from_quote_id` | bei einer Rechnung aus einem angenommenen Angebot (2.12) die `id` des Angebots in `quotes`, sonst leer. Nur bei Ausgangsrechnungen, nur auf ein angenommenes Angebot und nur für denselben Kunden (Trigger `invoices_quote_reference`, Kunde im Programm geprüft). Je Angebot höchstens eine nicht stornierte Rechnung: eine neue oder wieder geöffnete nur, wenn alle anderen storniert sind (Trigger `invoices_quote_single`, `invoices_quote_single_reopen`); das Angebot bleibt solange `accepted` (Trigger `quotes_invoiced_stay_accepted`) | nein |
 | `number` | Rechnungsnummer, eindeutig, Schema `JJJJ-NNN` | nein |
 | `issue_date` | Rechnungsdatum | nein |
 | `service_date` | Leistungsdatum/-zeitraum wie gedruckt (`16.09.2026` oder `01.09.2026 bis 15.09.2026`) | nein |
@@ -123,7 +123,8 @@ Ein Trigger verhindert das Löschen, ein weiterer jede Änderung der mit „nein
 
 Aktionen `events`: `created` erstellt (Detail: `sha256=<PDF-Prüfsumme>`, ggf. Grund für abweichende
 Nummer; bei einer Stornorechnung Verweis auf die stornierte Rechnung und Grund; bei einer Rechnung
-aus einem Angebot „Aus Angebot <Nummer>“, bei abweichender Summe mit Angebots- und Rechnungssumme), `imported` übernommen (Detail: Prüfsumme, Grund, Originaldatei, ggf. Abweichung vom
+aus einem Angebot „Aus Angebot <Nummer>“, bei abweichender Summe mit Angebots- und Rechnungssumme,
+bei abweichender Anschrift mit beiden Anschriften), `imported` übernommen (Detail: Prüfsumme, Grund, Originaldatei, ggf. Abweichung vom
 Nummernkreis und bestätigte Hinweise), `status:open`, `status:paid`, `status:cancelled` Statusänderung,
 `notes` Notiz geändert, `sealed` Zustand beim Einführen der Hash-Kette festgehalten. Beim Storno
 mit Dokument nennt der Eintrag `status:cancelled` der Rechnung die Nummer der Stornorechnung; auf
@@ -283,4 +284,4 @@ ausgeführter Migrationen. Migrationen ändern nur Struktur oder Format, nie Inh
 | 8 | Tabelle `external_receipts` mit Anfüge-Triggern, Teil der Hash-Kette |
 | 9 | Spalte `business_percent` in `expenses` (Vorgabe NULL, Hashes bleiben gültig) |
 | 10 | Tabellen `quotes` und `quote_events` mit Lösch-, Unveränderbarkeits- und Anfüge-Triggern; `quote_events` von Anfang an mit `hash` und `state_hash` Teil der Hash-Kette. Nur neue Tabellen: kein bestehender Datensatz, Hash oder Trigger ändert sich, `invoices verify` bleibt auf einer bestehenden Datenbank grün |
-| 11 | Spalte `from_quote_id` in `invoices` (Verweis auf `quotes`, Vorgabe NULL: die kanonische Form lässt NULL weg, Hashes und `state_hash` bestehender Datensätze bleiben gültig), Index darauf, Trigger `invoices_quote_reference`; `invoices_immutable` mit der Spalte neu erstellt |
+| 11 | Spalte `from_quote_id` in `invoices` (Verweis auf `quotes`, Vorgabe NULL: die kanonische Form lässt NULL weg, Hashes und `state_hash` bestehender Datensätze bleiben gültig), Index darauf, Trigger `invoices_quote_reference`, `invoices_quote_single`, `invoices_quote_single_reopen` und `quotes_invoiced_stay_accepted`; `invoices_immutable` mit der Spalte neu erstellt |

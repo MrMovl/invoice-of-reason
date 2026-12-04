@@ -99,8 +99,13 @@ Part B, turning an accepted quote into an invoice:
   transaction as the invoice.
 - **More than one invoice per quote:** allowed only when every earlier invoice from it is
   cancelled (with or without a Stornorechnung), checked by `quotes.invoice_problem`. A cancelled
-  one cannot be reopened while a later invoice from the same quote is not cancelled. So an accepted
-  quote never has two invoices that both count.
+  one cannot be reopened while a later invoice from the same quote is not cancelled, and the quote
+  cannot leave `accepted` while an invoice from it counts. So an accepted quote never has two
+  invoices that both count. Each rule is checked in Python with a readable message and again by a
+  trigger of migration 11 (`invoices_quote_single`, `invoices_quote_single_reopen`,
+  `quotes_invoiced_stay_accepted`), like the cancellation rules.
+- **Same customer:** the invoice must carry the quote's customer name (compared after trimming);
+  a different address is allowed and recorded in the `created` event.
 - **Different total:** a non-blocking hint on the form (app.js compares with the quote total) and
   after creation; no required reason (Steuerberater question 13).
 - **Export:** `invoices.from_quote_id -> quotes` as a second `ForeignKey` of `invoices`; a year
