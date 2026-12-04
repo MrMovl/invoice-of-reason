@@ -13,7 +13,8 @@ erfüllt folgende Funktionen:
   als Datei hochgeladen, unverändert archiviert und mit Buchungsdaten (Lieferant, Datum, Betrag,
   Kategorie, Zahlungsart, Zahlungsdatum) versehen.
 - **Angebote:** Erstellen von Angeboten als PDF mit eigenem Nummernkreis; sie sind keine
-  Buchungsbelege und gehen in keine Summe ein (Teil 2.12).
+  Buchungsbelege und gehen in keine Summe ein. Ein angenommenes Angebot kann in eine Rechnung
+  übernommen werden, die mit ihm verknüpft bleibt (Teil 2.12).
 - **Archiv:** Unveränderbare Aufbewahrung aller Rechnungen, Angebote und Belege mit Prüfsummen und
   lückenloser Änderungshistorie.
 - **Übersicht:** Einnahmen und Ausgaben je Jahr nach Zahlungsdatum (Zufluss-/Abflussprinzip) als

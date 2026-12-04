@@ -37,10 +37,13 @@ successful or not, is recorded in the control log (`control_runs.kind = export`)
 - **Money**: `amount_cents` stays the stored integer; a derived `amount_eur` column follows it with
   decimal comma (`<Numeric><Accuracy>2</Accuracy></Numeric>`).
 - **Links**: `<ForeignKey>` for `events.invoice_id -> invoices`,
-  `expense_events.expense_id -> expenses` and `invoices.cancels_invoice_id -> invoices`
-  (Stornorechnung to the cancelled invoice).
-- **Year filter**: invoices by `issue_date`, expenses by booking date (payment date, else document
-  date, else upload day), change logs only for the exported rows. System and control logs are
+  `expense_events.expense_id -> expenses`, `quote_events.quote_id -> quotes`,
+  `invoices.cancels_invoice_id -> invoices` (Stornorechnung to the cancelled invoice) and
+  `invoices.from_quote_id -> quotes` (invoice to the accepted quote it was created from). A table
+  may carry several `<ForeignKey>` elements (`ForeignKey*` in the DTD).
+- **Year filter**: invoices by `issue_date`, quotes by `issue_date` plus any older quote an exported
+  invoice was created from (so `from_quote_id` always resolves), expenses by booking date (payment
+  date, else document date, else upload day), change logs only for the exported rows. System and control logs are
   always complete.
 - **Integrity**: the hash chains, record states and triggers are verified and every document is
   checked against its SHA-256 first; any problem aborts the export. The table rows are read in one SQLite transaction.
