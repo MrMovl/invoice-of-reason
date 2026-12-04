@@ -136,7 +136,8 @@ def create(conn: sqlite3.Connection, username: str, valid_until: date, years: tu
                            "damit das Protokoll eindeutig bleibt.")
     password = secrets.token_urlsafe(PASSWORD_BYTES)
     with conn:
-        conn.execute("BEGIN IMMEDIATE")
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
         cur = conn.execute(
             "INSERT INTO auditor_accounts (username, password_hash, valid_until, years, created_at) VALUES (?, ?, ?, ?, ?)",
             (username, generate_password_hash(password, method="scrypt"), valid_until.isoformat(), ",".join(years),
@@ -175,7 +176,8 @@ def expire_due(conn: sqlite3.Connection, today: date | None = None) -> list[str]
     if not due:
         return []
     with conn:
-        conn.execute("BEGIN IMMEDIATE")
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
         written = []
         for row in due:
             # Re-checked under the write lock: another request may have written it meanwhile.
