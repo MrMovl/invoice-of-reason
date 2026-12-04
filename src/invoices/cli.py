@@ -208,14 +208,12 @@ def cmd_lock_year(args) -> int:
     conn = _open_db()
     try:
         filed_on = date.fromisoformat(args.filed_on) if args.filed_on else None
-        hints = yearlock.lock_year(conn, args.year, args.reason, filed_on)
+        yearlock.lock_year(conn, args.year, args.reason, filed_on)
     except ValueError as e:  # ArchiveError is a ValueError, as is a malformed date
         print(f"FEHLER: {e}", file=sys.stderr)
         return 1
     finally:
         conn.close()
-    for hint in hints:
-        print(f"HINWEIS: {hint}", file=sys.stderr)
     print(f"OK: Jahr {args.year} abgeschlossen.")
     return 0
 

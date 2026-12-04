@@ -52,6 +52,16 @@ class YearLockedError(ArchiveError):
     pass
 
 
+class UnreviewedError(ArchiveError):
+    """Locking refused: unreviewed uploads count in the year. After the lock they could never be
+    reviewed, since every value the review sets is a booking field."""
+
+    def __init__(self, year: str, count: int):
+        self.year, self.count = year, count
+        super().__init__(f"{count} Beleg(e) aus {year} sind noch nicht geprüft und zählen mit den erkannten Werten "
+                         f"in {year}. Erst prüfen, dann das Jahr abschließen.")
+
+
 def _table_exists(conn: sqlite3.Connection) -> bool:
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'locked_years'").fetchone() \
         is not None
@@ -145,7 +155,11 @@ def expense_rc_year(row: Mapping) -> str | None:
 
 
 def _rc_key(row: Mapping) -> tuple:
-    return (expense_rc_year(row), row.get("amount_cents") if expense_rc_year(row) else None)
+    """What the § 13b sums see of an expense: its quarter (they are reported per quarter) and amount."""
+    if expense_rc_year(row) is None:
+        return (None, None, None)
+    day = row.get("expense_date") or row.get("paid_date") or row.get("created_at")[:10]
+    return (day[:4], (int(day[5:7]) + 2) // 3, row.get("amount_cents"))
 
 
 def check_expense(conn: sqlite3.Connection, old: Mapping | None, new: Mapping) -> None:
@@ -160,7 +174,7 @@ def check_expense(conn: sqlite3.Connection, old: Mapping | None, new: Mapping) -
         booking_changed, rc_changed = True, True
     else:
         booking_changed = any(before.get(k) != after.get(k) for k in EXPENSE_BOOKING_FIELDS)
-        # The § 13b sums only see the year, the amount and whether the purchase counts.
+        # The § 13b sums only see the quarter, the amount and whether the purchase counts.
         rc_changed = _rc_key(before) != _rc_key(after)
     candidates = []
     if booking_changed:
@@ -172,7 +186,8 @@ def check_expense(conn: sqlite3.Connection, old: Mapping | None, new: Mapping) -
             if old is None:
                 what = f"Ein Beleg kann nicht mehr in {year} gebucht werden."
             elif part == "rc":
-                what = f"Der Beleg zählt in {year} zu den § 13b-Summen; Betrag, Datum und Markierung bleiben."
+                what = (f"Der Beleg zählt in {year} zu den § 13b-Summen; Betrag, Quartal des Rechnungsdatums und "
+                        "Markierung bleiben.")
             else:
                 what = f"Der Beleg zählt in {year}; seine Buchungsdaten bleiben, nur die Notiz ist noch änderbar."
             if part == "booking" and expense_booking_year(after) == year and not after.get("paid_date"):
@@ -211,8 +226,8 @@ def unreviewed(conn: sqlite3.Connection, year: str) -> int:
 
 
 def lock_year(conn: sqlite3.Connection, year: int | str, reason: str, filed_on: date | None = None,
-              today: date | None = None) -> list[str]:
-    """Lock a past year, or lock it again after an unlock. Returns non-blocking hints."""
+              today: date | None = None) -> None:
+    """Lock a past year, or lock it again after an unlock."""
     today = today or date.today()
     value = _parse_year(year)
     y = f"{value:04d}"
@@ -223,10 +238,9 @@ def lock_year(conn: sqlite3.Connection, year: int | str, reason: str, filed_on: 
         raise ArchiveError(f"Die EÜR für {y} kann erst nach dem Jahresende abgegeben worden sein.")
     if filed_on is not None and filed_on > today:
         raise ArchiveError("Das Abgabedatum liegt in der Zukunft.")
-    hints = []
     open_reviews = unreviewed(conn, y)
     if open_reviews:
-        hints.append(f"{open_reviews} Beleg(e) aus {y} sind noch nicht geprüft; sie zählen mit den erkannten Werten.")
+        raise UnreviewedError(y, open_reviews)
     with conn:
         state = latest(conn).get(y)
         if state is not None and state["action"] == "lock":
@@ -238,9 +252,7 @@ def lock_year(conn: sqlite3.Connection, year: int | str, reason: str, filed_on: 
         detail = [y + (" erneut abgeschlossen" if again else " abgeschlossen"), f"Grund: {quote(reason)}"]
         if filed_on:
             detail.append(f"EÜR abgegeben am {format_date(filed_on)}")
-        detail += hints
         db.add_system_event(conn, "year_locked", "; ".join(detail))
-    return hints
 
 
 def unlock_year(conn: sqlite3.Connection, year: int | str, reason: str) -> None:

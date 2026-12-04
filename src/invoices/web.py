@@ -946,13 +946,14 @@ def year_lock():
     try:
         filed_on = archive.parse_date(request.form.get("filed_on"), "Abgabedatum", required=False)
         year = request.form.get("year", "")
-        hints = yearlock.lock_year(get_db(), year, request.form.get("reason", ""), filed_on)
+        yearlock.lock_year(get_db(), year, request.form.get("reason", ""), filed_on)
+    except yearlock.UnreviewedError as e:
+        flash(Markup('{} <a href="{}">Ungeprüfte Belege {} anzeigen</a>').format(
+            str(e), url_for("web.expense_list", year=e.year, review=1), e.year), "error")
     except archive.ArchiveError as e:
         flash(str(e), "error")
     else:
         flash(f"Jahr {year} abgeschlossen. Buchungen dieses Jahres sind jetzt gegen Änderungen gesperrt.", "ok")
-        for hint in hints:
-            flash(hint, "warn")
     return redirect(url_for("web.year_list"))
 
 
