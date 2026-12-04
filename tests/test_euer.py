@@ -139,3 +139,22 @@ def test_reconcile_reports_a_difference(book):
     result.lines[0].cents += 1
     assert euer.reconcile(result)
 
+
+def test_year_page_shows_lines_and_drill_down(app, logged_in, env):
+    s = load_settings()
+    conn = db.connect(s.db_path)
+    db.init_db(conn)
+    issue(s, conn, "2025-001", "300,00", "2025-02-01", paid_on="2025-02-20")
+    expense(s, conn, b"a", "12,00", "2025-02-03", category="Werkzeug")
+    conn.close()
+    page = logged_in.get("/jahre/2025/euer").get_data(as_text=True)
+    assert "Zeile" in page and ">12<" in page and ">60<" in page
+    assert "nicht zugeordnet" in page and "Werkzeug" in page
+    assert "Stimmt mit der Übersicht überein" in page
+    detail = logged_in.get("/jahre/2025/euer/uebrige").get_data(as_text=True)
+    assert "Lieferant a" in detail and "/expenses/" in detail
+    missing = logged_in.get("/jahre/2024/euer").get_data(as_text=True)
+    assert "keine Zuordnung" in missing
+    assert logged_in.get("/jahre/2025/euer/unbekannt").status_code == 404
+    assert logged_in.get("/jahre/abc/euer").status_code == 404
+

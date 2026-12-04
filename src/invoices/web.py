@@ -27,7 +27,7 @@ from flask import (
 )
 from markupsafe import Markup
 
-from . import archive, auth, backup, chain, db, einvoice, expenses, export, quotes, system, turnover, yearlock
+from . import archive, auth, backup, chain, db, einvoice, euer, expenses, export, quotes, system, turnover, yearlock
 from .config import ConfigError, load_sender
 from .pdf import LayoutOverflowError, format_amount, format_date
 
@@ -938,6 +938,36 @@ def year_list():
              "past": int(y) < this_year,
              "cash": expenses.cash_summary(conn, y)} for y in years]
     return render_template("years.html", rows=rows, history=yearlock.history(conn), today=date.today().isoformat())
+
+
+def _euer_year(year: str) -> str:
+    if not re.fullmatch(r"\d{4}", year):
+        abort(404)
+    return year
+
+
+@bp.get("/jahre/<year>/euer")
+@auth.login_required
+def year_euer(year: str):
+    """The year's figures by the lines of the Anlage EÜR (docs/GOBD.md item 13)."""
+    conn = get_db()
+    result = euer.year_lines(conn, _euer_year(year))
+    return render_template("euer.html", r=result, state=yearlock.latest(conn).get(result.year),
+                           fallback=euer.form_line(euer.load()["rules"]["fallback"], result.form),
+                           income=euer.INCOME, expense=euer.EXPENSE)
+
+
+@bp.get("/jahre/<year>/euer/<key>")
+@auth.login_required
+def year_euer_line(year: str, key: str):
+    """The documents behind one line, with the amount each contributes."""
+    if key not in euer.load()["keys"]:
+        abort(404)
+    year = _euer_year(year)
+    line = euer.form_line(key, euer.form_for(year))
+    docs = euer.documents_of(get_db(), year, key)
+    return render_template("euer_line.html", year=year, line=line, docs=docs,
+                           total=sum(d.cents for d in docs), mapping_version=euer.mapping_version())
 
 
 @bp.post("/jahre/abschliessen")
