@@ -18,6 +18,7 @@ nummerierte Migrationen `MIGRATIONS`).
 | `system.py` | Programmversion, Konfigurationshistorie, Kontrollprotokoll |
 | `backup.py` | Datensicherung, Prüfung, Wiederherstellung, Wiederherstellungstest |
 | `export.py` | Datenexport (Z3) |
+| `euer.py`, `euer_zeilen.toml` | Zahlen eines Jahres nach den Zeilen der Anlage EÜR (3.8) |
 | `turnover.py` | Überwachung der Umsatzgrenzen der Kleinunternehmerregelung (§ 19 UStG) |
 | `invoice_import.py` | Import vor dem Programm erstellter Rechnungen (nur Kommandozeile) |
 | `cli.py` | Kommandozeile: `verify`, `backup`, `verify-backup`, `restore-test`, `restore`, `export`, `import-invoice` |
@@ -323,3 +324,76 @@ ausgeführter Migrationen. Migrationen ändern nur Struktur oder Format, nie Inh
 | 10 | Tabellen `quotes` und `quote_events` mit Lösch-, Unveränderbarkeits- und Anfüge-Triggern; `quote_events` von Anfang an mit `hash` und `state_hash` Teil der Hash-Kette. Nur neue Tabellen: kein bestehender Datensatz, Hash oder Trigger ändert sich, `invoices verify` bleibt auf einer bestehenden Datenbank grün |
 | 11 | Spalte `from_quote_id` in `invoices` (Verweis auf `quotes`, Vorgabe NULL: die kanonische Form lässt NULL weg, Hashes und `state_hash` bestehender Datensätze bleiben gültig), Index darauf, Trigger `invoices_quote_reference`, `invoices_quote_single`, `invoices_quote_single_reopen` und `quotes_invoiced_stay_accepted`; `invoices_immutable` mit der Spalte neu erstellt |
 | 12 | Tabelle `locked_years` mit Anfüge-Triggern und `locked_years_alternate`, Teil der Hash-Kette; Sperr-Trigger `invoices_locked_year_insert`, `invoices_locked_year_update`, `expenses_locked_year_insert`, `expenses_locked_year_booking`, `expenses_locked_year_reverse_charge`, `external_receipts_locked_year` (3.3 Nr. 8). Nur eine neue Tabelle und neue Trigger: kein bestehender Datensatz, Hash, `state_hash` oder Trigger ändert sich, und ohne Eintrag in `locked_years` greift keiner der neuen Trigger; `invoices verify` bleibt auf einer bestehenden Datenbank grün. Die Trigger-Prüfung und die Wiederherstellung fehlender Trigger beim Start erfassen die neuen Trigger wie alle anderen |
+
+## 3.8 Zuordnung zur Anlage EÜR (Rz. 97)
+
+Die Verbindung von den Buchungen zur Steuererklärung muss nachvollziehbar sein. Das Programm
+ordnet deshalb jeden Beleg, der in einem Jahr zählt, einer Zeile der Anlage EÜR zu (Seite „Jahre“ →
+„Anlage EÜR“, Teil 2.14, und im Datenexport). Nichts davon wird gespeichert; es wird bei jeder
+Anzeige und jedem Export aus den Buchungen und der mitgelieferten Zuordnung berechnet.
+
+**Zuordnung als Daten:** `src/invoices/euer_zeilen.toml` (öffentliche Vordruckdaten, keine
+Geschäftsdaten) enthält
+
+- Zeilenkennungen (`keys`), die über die Jahre gleich bleiben, mit Seite (Einnahme/Ausgabe),
+- je Vordruckjahr die Zeilennummer und den Zeilentext wie gedruckt, mit Quelle (BMF-Schreiben,
+  Vordruckkennung, URL); Zeilennummern ändern sich zwischen den Jahren (2026 verschiebt eine neue
+  Zeile 27 alle Ausgabenzeilen ab „Waren“ um eins),
+- die Zuordnung der Kategorien zu Zeilenkennungen, ohne Beachtung von Groß- und Kleinschreibung,
+- die Regeln für Einnahmen, Erstattungen und Kategorien ohne Zuordnung,
+- eine Versionskennung (`version`), die bei jeder Änderung erhöht wird und auf der Seite und im
+  Export steht.
+
+Welche Zuordnung zu einem Zeitpunkt galt, ergibt sich aus der Programmversion in `system_events`
+(`version`) und der git-Historie der Datei. Eine eigene Tabelle oder Migration ist dafür nicht
+nötig; auch die Jahressperre speichert die Zuordnung nicht, weil sie sich aus Buchungen und
+Programmversion jederzeit wieder ergibt.
+
+**Hinterlegte Vordrucke** (jede Zeile gegen den amtlichen Vordruck geprüft, keine Zeile erraten):
+
+| Kennung | Vordruck 2025 | Vordruck 2026 | Kategorien |
+|---|---|---|---|
+| `kleinunternehmer` | 12 | 12 | Zahlungseingänge der Rechnungen, abzüglich bezahlter Erstattungen |
+| `fremdleistungen` | 29 | 30 | Fremdleistungen, Freie Mitarbeiter |
+| `gwg` | 36 | 37 | Hardware, GWG |
+| `telekommunikation` | 43 | 44 | Telekommunikation, Telefon, Internet, Mobilfunk |
+| `reisenebenkosten` | 44 | 45 | Übernachtung, Hotel |
+| `fortbildung` | 45 | 46 | Fortbildung, Weiterbildung |
+| `beratung` | 46 | 47 | Steuerberatung, Rechtsberatung, Buchführung |
+| `beitraege` | 49 | 50 | Versicherung, Versicherungen, Beiträge, Gebühren |
+| `edv` | 50 | 51 | Hosting, EDV |
+| `arbeitsmittel` | 51 | 52 | Büro, Bürobedarf, Büromaterial, Porto, Fachliteratur |
+| `werbekosten` | 54 | 55 | Werbung, Werbekosten |
+| `umsatzsteuer` | 58 | 59 | Umsatzsteuer, Umsatzsteuer § 13b |
+| `uebrige` | 60 | 61 | jede andere Kategorie (gekennzeichnet als „nicht zugeordnet“) |
+| `waren` | 27 | 29 | keine (für spätere Kategorien hinterlegt) |
+
+Quellen: BMF-Schreiben vom 29.08.2025 (IV C 6 - S 2142/00023/010/001), Vordrucke 2025AnlEÜR801–804
+„August 2025“ mit Anleitung, und BMF-Schreiben vom 01.09.2026 (IV C 6 - S 2142/00024/010/001),
+Vordrucke 2026AnlEÜR801–804 „August 2026“ mit Anleitung; URLs in der TOML-Datei. Für 2024 und
+früher ist kein Vordruck hinterlegt.
+
+**Berechnung** (`euer.year_lines`), mit denselben Belegen und Beträgen wie die Übersicht
+(`expenses.cash_summary`):
+
+- Einnahmen: Zahlungseingänge der Ausgangsrechnungen (Status bezahlt oder storniert) nach
+  Zahlungsjahr in die Kleinunternehmerzeile; bezahlte Stornorechnungen im Jahr der Auszahlung mit
+  negativem Betrag in dieselbe Zeile. Die Anleitung verlangt dort den „tatsächlich vereinnahmten
+  Gesamtbetrag“.
+- Ausgaben: bezahlte, nicht verworfene Belege ohne Anlagegut-Markierung nach Buchungsjahr, mit dem
+  betrieblichen Anteil (`deductible_sql`), in die Zeile ihrer Kategorie. Als Kleinunternehmer mit
+  dem Bruttobetrag (Anleitung vor Zeile 24).
+- Keine Zeile, nur Hinweise: Anlagegüter (AfA über die Anlage AVEÜR, Zeilen 31–33 bzw. 32–34),
+  Privatanteile, die § 13b-Bemessungsgrundlage (die gezahlte Steuer ist ein eigener Beleg mit der
+  Kategorie „Umsatzsteuer“), Umsätze außerhalb des Programms und Zeile 13.
+- Ohne Vordruck für das Steuerjahr: Beträge je Kennung ohne Zeilennummer und eine deutliche
+  Meldung; die Nummern eines anderen Jahres werden nie verwendet.
+
+**Abstimmung** (`euer.reconcile`): Summe der Einnahmenzeilen = Einnahmen − Erstattungen, Summe der
+Ausgabenzeilen = Ausgaben, Differenz = Überschuss vor AfA der Übersicht, centgenau. Das Ergebnis
+steht auf der Seite; der Datenexport bricht bei einer Differenz ab. Tests decken gemischte,
+verworfene und offene Belege, Anlagegüter, Erstattungen und § 13b ab.
+
+**Datenexport:** `euer_zeilen.csv` (Summe je Jahr und Zeile, Zahl der Belege, davon nicht
+zugeordnet, Version, Quelle) und `euer_belege.csv` (je zählendem Beleg: Tabelle, id, Zeile,
+Betrag auf dem Beleg, zählender Betrag), beschrieben in `index.xml`.

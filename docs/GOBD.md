@@ -28,7 +28,7 @@ Numbers are stable; they are referenced from PRs, code comments and the question
 | 10 | Hash chain, trigger check | done: all logs chained, record states sealed, triggers restored and logged |
 | 11 | Read-only auditor login (Z1) | **open, optional:** the Z3 export usually suffices at this size |
 | 12 | Lock a year after the EÜR is filed | done: `locked_years` (append-only, hash chain), lock (refused while unreviewed uploads count in the year) and unlock with a reason on the "Jahre" page and the CLI, both in the system log; a locked year refuses changes to its figures in Python and in triggers, corrections in an open year stay possible; a reopened year is flagged on every page; state in the overviews, the report and the Z3 export |
-| 13 | Map categories to Anlage-EÜR lines (Rz. 97) | **open, optional** |
+| 13 | Map categories to Anlage-EÜR lines (Rz. 97) | done: lines and texts per form year as data (`euer_zeilen.toml`, forms 2025 and 2026 checked against the BMF forms, sources cited; no form for 2024 and earlier, shown as missing instead of borrowed), categories to lines with a marked fallback, page "Anlage EÜR" per year with drill-down, reconciled to the cent with the overview, in the Z3 export (`euer_zeilen`, `euer_belege`); no migration, the mapping version is in the docs and on page and export; **open:** questions 16–21 below |
 | 14 | Persistent login log | **open, optional** |
 | 15 | Issue e-invoices (ZUGFeRD/Factur-X) | **open, optional:** Kleinunternehmer are exempt (§ 34a UStDV); needed once the business leaves § 19, together with VAT support. Needs a spike: PDF/A-3 from reportlab plus `factur-x` on armv7 |
 | 16 | § 19 note in the 2025 wording (§ 34a Nr. 5 UStDV) | done; invoices created earlier keep the old sentence |
@@ -59,7 +59,7 @@ Numbers are stable; they are referenced from PRs, code comments and the question
    (Rz. 134), and a restore test belongs in the control log once a year.
 3. **Test import of the export (#4).** `index.xml` is validated against the official DTD in the
    tests, but the ZIP has never been imported into the tax office's audit software (IDEA).
-4. **Optional items #11, #13–#15** as listed in the table.
+4. **Optional items #11, #14, #15** as listed in the table.
 5. **Questions for the Steuerberater** below.
 
 ## How the requirements are met
@@ -202,9 +202,43 @@ questions are kept privately outside this repository.
     dated in it (recorded as open). Should the lock also cover the § 19 turnover of the previous
     year (it does, through the payment dates), open invoices issued in the locked year (they count
     nowhere until paid), or anything else the Steuerberater relies on after filing? (#12)
+16. **Refunds in the EÜR.** A paid Stornorechnung (money paid back to a customer) lowers line 12
+    (Betriebseinnahmen als Kleinunternehmer) of the year it is paid, since the Anleitung asks there
+    for the "tatsächlich vereinnahmten Gesamtbetrag". The Anleitung says nothing about refunds.
+    Is netting them in line 12 right, or should a refund be a Betriebsausgabe (line 60 in 2025,
+    61 in 2026)? The profit is the same; the reported receipts differ. (#13)
+17. **§ 13b tax of a Kleinunternehmer.** The tool expects the VAT paid to the Finanzamt on § 13b
+    purchases to be booked as its own expense with the category "Umsatzsteuer" and maps it to
+    "An das Finanzamt gezahlte und ggf. verrechnete Umsatzsteuer" (line 58 in 2025, 59 in 2026) in
+    the year of payment. The Anleitung only speaks of tax paid "aufgrund der
+    Umsatzsteuervoranmeldungen oder aufgrund der Umsatzsteuerjahreserklärung", which fits the
+    § 18 Abs. 4a UStG declaration. Is that line right, and is the purchase itself correctly entered
+    with its net invoice amount (no VAT on the invoice) in the line of its category? (#13)
+18. **Hosting and other running IT costs.** Hosting, servers and domains are mapped to "Laufende
+    EDV-Kosten (z. B. Beratung, Wartung, Reparatur)" (line 50/51). Is that the intended line, or do
+    they belong in "Übrige unbeschränkt abziehbare Betriebsausgaben" (60/61) or "Miete/Leasing für
+    bewegliche Wirtschaftsgüter" (47/48)? (#13)
+19. **Hardware under the GWG limit.** Hardware not marked as an asset is mapped to "Aufwendungen für
+    geringwertige Wirtschaftsgüter nach § 6 Abs. 2 EStG" (36/37). Is that right for every
+    independently usable item up to 800 € net, also below 250 € (the Anleitung requires a separate
+    register only above 250 €), and how does the one-year useful life for computer hardware (BMF
+    26.02.2021) fit with it? Accessories that are not independently usable would belong elsewhere. (#13)
+20. **Software and tools left unmapped.** "Software" (subscriptions, or licences bought outright as
+    immaterielle Wirtschaftsgüter) and "Werkzeug" have no clear line, so they land in the fallback
+    line with a marker. Which lines should they use: software subscriptions in "Laufende
+    EDV-Kosten" or "übrige", bought licences and tools as GWG? (#13)
+21. **Line 13 of the form.** "davon nicht steuerbare Umsätze sowie Umsätze nach § 19 Abs. 2 Satz 1
+    Nr. 1 und 2 sowie Satz 2 UStG" is not filled by the tool. Which receipts of a Kleinunternehmer
+    belong there, for example services to businesses abroad (place of supply outside Germany), and
+    should the tool mark such invoices? (#13)
 
 ### Decided
 
+- **The Anlage-EÜR mapping is not stored per locked year** (#13). The lines are computed from the
+  bookings and `euer_zeilen.toml`, whose version is shown on the page and in the export; the
+  program version in operation is logged in `system_events`, so the mapping that applied at any
+  time follows from git. A lock freezes the bookings; a later mapping change can only move amounts
+  between lines, never change the totals, and the reconciliation would show any difference.
 - **Income outside the tool counts** (was question 5). For VAT a person has one Unternehmen covering
   all of their self-employed activities (§ 2 Abs. 1 Satz 2 UStG), so the Gesamtumsatz of § 19
   includes receipts not invoiced here. Implemented as append-only external receipts (#22); which
@@ -237,3 +271,4 @@ questions are kept privately outside this repository.
 5. Angebote part A (#27, GitHub issue #24).
 6. Angebote part B: turning an accepted quote into an invoice (#27, GitHub issue #24).
 7. Year lock after the EÜR is filed (#12).
+8. Anlage-EÜR lines per form year, reconciliation and export (#13).

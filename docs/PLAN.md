@@ -138,6 +138,28 @@ today for an invoice of a locked year go through. Locking is refused while unrev
 count in the year, since they could not be reviewed afterwards. An upload whose document date falls in a locked
 year is archived as `open`. The cases are listed in 2-anwender 2.13.
 
+## Anlage EÜR lines
+
+GOBD.md item 13 (Rz. 97). `euer.py` groups the figures of a year by the lines of the Anlage EÜR,
+on the page "Jahre" → "Anlage EÜR" (`/jahre/<year>/euer`) with a drill-down per line
+(`/jahre/<year>/euer/<key>`) and in the Z3 export (`euer_zeilen.csv`, `euer_belege.csv`).
+
+- **Data, not code:** `src/invoices/euer_zeilen.toml` holds stable line keys, the line number and
+  text per form year (2025 and 2026, checked against the BMF forms, source and URL per year), and
+  the expense categories per key (lower case, compared case-insensitively). A `version` string is
+  raised with every change; page and export show it. No database table and no migration: the
+  mapping is public form data shipped with the program, and the program version in operation is
+  already logged in `system_events`, so the mapping that applied at any time follows from git.
+- **Same documents and amounts as `cash_summary`:** receipts of invoices to the § 19 line, paid
+  Stornorechnungen lower that line (`rules.refunds`), expenses with their business share to the line
+  of their category. Unknown categories go to `rules.fallback` (übrige unbeschränkt abziehbare
+  Betriebsausgaben) and are marked. Assets, private shares, the § 13b tax base and external
+  receipts are notes only. `euer.reconcile` compares the line totals with `cash_summary`; the page
+  shows the result, and the export refuses to run on a difference.
+- **No fallback to another form year:** a tax year without its form in the TOML shows the sums by
+  key without line numbers and a clear message. Adding a year means copying the lines from the
+  new BMF form, with the source, and a test.
+
 ## Cancellation documents
 
 - Cancelling an invoice that was never sent (only while unpaid) stays a status change with a reason.
@@ -264,6 +286,7 @@ Done:
 - Quotes (Angebote): form, own number range with gap analysis, archived PDF, status with
   log, list and detail pages, and turning an accepted quote into an invoice (linked both ways).
 - Year lock after the EÜR is filed: "Jahre" page and CLI, reason required each way, triggers.
+- Anlage EÜR lines per year with drill-down and in the export, reconciled with the overview.
 
 Later (not built), see docs/GOBD.md for the full list:
 - Off-site backup target (decide: see BACKUP.md options).
@@ -271,4 +294,4 @@ Later (not built), see docs/GOBD.md for the full list:
 - Issuing e-invoices (ZUGFeRD/XRechnung). B2B e-invoicing obligations apply to
   Kleinunternehmer for receiving only (done); issuing stays optional for them.
 - Sending invoices by email.
-- OCR for scanned expense receipts (tesseract), expense export for the EÜR (Anlage EÜR lines).
+- OCR for scanned expense receipts (tesseract).
