@@ -36,11 +36,13 @@ TABLES = {
     "system_events": "Systemprotokoll: Programmversionen, Schemaänderungen, Konfiguration",
     "control_runs": "Kontrollprotokoll: Integritätsprüfungen, Backups, Wiederherstellungstests, Exporte",
     "external_receipts": "Außerhalb dieses Programms vereinnahmte Beträge, nur für die Umsatzgrenzen des § 19 UStG",
+    "quotes": "Angebote (keine Buchungsbelege: zählen weder zu Einnahmen noch zu Umsatzgrenzen)",
+    "quote_events": "Änderungsprotokoll der Angebote",
 }
 FOREIGN_KEYS = {"events": ("invoice_id", "invoices"), "expense_events": ("expense_id", "expenses"),
-                "invoices": ("cancels_invoice_id", "invoices")}
+                "invoices": ("cancels_invoice_id", "invoices"), "quote_events": ("quote_id", "quotes")}
 # Columns holding ISO dates (YYYY-MM-DD). Timestamps (UTC, ISO 8601 with time) stay alphanumeric.
-DATE_COLUMNS = {"issue_date", "due_date", "paid_date", "retain_until", "expense_date"}
+DATE_COLUMNS = {"issue_date", "due_date", "paid_date", "retain_until", "expense_date", "valid_until"}
 # Money is stored as integer cents; each such column gets a derived euro column right after it.
 MONEY_COLUMNS = {"amount_cents": "amount_eur"}
 
@@ -97,8 +99,30 @@ DESCRIPTIONS = {
     "treatment": "Behandlung der Ausgabe: asset = Anlagegut, wird abgeschrieben (nicht in der Ausgabensumme), leer = sofort abziehbare Ausgabe",
     "business_percent": "Betrieblicher Anteil in Prozent (ganze Zahl 0-99); leer = vollständig betrieblich (100 %). Betriebsausgabe ist amount_cents * Anteil / 100, kaufmännisch auf ganze Cent gerundet",
     "hash": "SHA-256 der Hash-Kette: Hash des vorigen Eintrags + Inhalt dieses Eintrags (siehe README)",
-    "state_hash": "SHA-256 des Datensatzes (Rechnung bzw. Beleg) nach dieser Änderung",
+    "state_hash": "SHA-256 des Datensatzes (Rechnung, Beleg bzw. Angebot) nach dieser Änderung",
+    "quote_id": "Verweis auf quotes.id",
+    "valid_until": "Angebot gültig bis",
 }
+# Columns whose meaning differs in one table; they win over DESCRIPTIONS there.
+TABLE_DESCRIPTIONS = {
+    "quotes": {
+        "number": "Angebotsnummer (eigener Nummernkreis A-JJJJ-NNN)",
+        "issue_date": "Angebotsdatum",
+        "service_date": "Leistungsdatum bzw. -zeitraum wie auf dem Angebot gedruckt",
+        "customer_name": "Kunde wie auf dem Angebot",
+        "amount_cents": "Angebotssumme in Cent (ganze Zahl)",
+        "amount_eur": "Angebotssumme in Euro (aus amount_cents abgeleitet)",
+        "status": "Angebotsstatus: open = offen, accepted = angenommen, rejected = abgelehnt, expired = abgelaufen",
+        "pdf_path": "Pfad der archivierten Angebots-PDF im Ordner archive/",
+        "pdf_sha256": "SHA-256-Prüfsumme der archivierten Angebots-PDF",
+        "pdf_size": "Dateigröße der Angebots-PDF in Bytes",
+        "payload_json": "Vollständige Eingabedaten des Angebots inkl. Positionen und Absenderdaten zum Erstellungszeitpunkt (JSON)",
+    },
+}
+
+
+def column_description(table: str, column: str) -> str:
+    return TABLE_DESCRIPTIONS.get(table, {}).get(column) or DESCRIPTIONS.get(column, "")
 
 
 class ExportError(RuntimeError):
@@ -157,6 +181,8 @@ def _create_export(settings: Settings, year: str | None) -> Path:
                  for r in rows["invoices"]]
     documents += [(f"expenses/{r['doc_path']}", settings.expenses_dir / r["doc_path"], r["doc_sha256"],
                    f"Beleg {r['id']}") for r in rows["expenses"]]
+    documents += [(f"archive/{r['pdf_path']}", settings.archive_dir / r["pdf_path"], r["pdf_sha256"],
+                   f"Angebot {r['number']}") for r in rows.get("quotes", [])]
     problems = chain_problems + [(label, p) for _arc, path, sha, label in documents
                                  if (p := archive.verify_file(path, sha, missing="Datei fehlt"))]
     if problems:
@@ -214,8 +240,6 @@ def _rows(conn: sqlite3.Connection, table: str, year: str | None) -> list[sqlite
         "events": "invoice_id IN (SELECT id FROM invoices WHERE substr(issue_date, 1, 4) = :year)",
         "expenses": f"substr({booked}, 1, 4) = :year",
         "expense_events": f"expense_id IN (SELECT id FROM expenses WHERE substr({booked}, 1, 4) = :year)",
-        # Quotes have no descriptions or documents in the export yet (issue #24 part B), but a year
-        # export must not carry other years.
         "quotes": "substr(issue_date, 1, 4) = :year",
         "quote_events": "quote_id IN (SELECT id FROM quotes WHERE substr(issue_date, 1, 4) = :year)",
     }.get(table) if year else None
@@ -294,7 +318,7 @@ def index_xml(settings: Settings, year: str | None, tables: list[tuple[str, list
         for col, kind, pk in cols:
             column = ET.SubElement(layout, "VariablePrimaryKey" if pk else "VariableColumn")
             ET.SubElement(column, "Name").text = col
-            ET.SubElement(column, "Description").text = DESCRIPTIONS.get(col, "")
+            ET.SubElement(column, "Description").text = column_description(name, col)
             if kind == "date":
                 ET.SubElement(ET.SubElement(column, "Date"), "Format").text = "YYYY-MM-DD"
             elif kind == "money":
@@ -336,7 +360,10 @@ expense_events.csv    Änderungsprotokoll der Eingangsbelege
 system_events.csv     Systemprotokoll (Programmversionen, Schemaänderungen, Konfiguration)
 control_runs.csv      Kontrollprotokoll (Integritätsprüfungen, Backups, Wiederherstellungstests,
                       Exporte)
-archive/              Die archivierten Rechnungs-PDFs, Pfad wie in invoices.pdf_path
+quotes.csv            Angebote (keine Buchungsbelege)
+quote_events.csv      Änderungsprotokoll der Angebote
+archive/              Die archivierten Rechnungs-PDFs, Pfad wie in invoices.pdf_path, und unter
+                      archive/angebote/ die Angebots-PDFs, Pfad wie in quotes.pdf_path
 expenses/             Die hochgeladenen Belege im Originalformat, Pfad wie in expenses.doc_path
 
 Weitere Tabellen, die eine spätere Programmversion anlegt, liegen ebenfalls als CSV bei und sind in
@@ -367,15 +394,17 @@ Verknüpfungen
 invoices.cancels_invoice_id -> invoices.id (Stornorechnung -> stornierte Rechnung)
 events.invoice_id          -> invoices.id
 expense_events.expense_id  -> expenses.id
+quote_events.quote_id      -> quotes.id
 invoices.pdf_path          -> Datei archive/<pdf_path>, Prüfsumme invoices.pdf_sha256
 expenses.doc_path          -> Datei expenses/<doc_path>, Prüfsumme expenses.doc_sha256
+quotes.pdf_path            -> Datei archive/<pdf_path>, Prüfsumme quotes.pdf_sha256
 Alle Dateien wurden vor dem Export gegen ihre SHA-256-Prüfsumme geprüft.
 
 Auswahl bei Export eines Jahres
 -------------------------------
-Rechnungen nach Rechnungsdatum (issue_date); Belege nach Buchungsdatum: Zahlungsdatum
+Rechnungen nach Rechnungsdatum (issue_date), Angebote nach Angebotsdatum (issue_date); Belege nach Buchungsdatum: Zahlungsdatum
 (paid_date), sonst Belegdatum (expense_date), sonst Tag des Hochladens. Die Änderungsprotokolle
-enthalten alle Einträge zu den exportierten Rechnungen und Belegen. System- und Kontrollprotokoll
+enthalten alle Einträge zu den exportierten Rechnungen, Angeboten und Belegen. System- und Kontrollprotokoll
 sind immer vollständig.
 
 Statuswerte
@@ -389,6 +418,9 @@ expenses.status:  paid = bezahlt, open = offen, void = verworfen (Fehl-Upload, z
                   Rechnung, privater Beleg, falsche Datei, Duplikat; Grund in notes und im
                   Änderungsprotokoll). Ein verworfener Beleg zählt nicht zu den Ausgaben;
                   paid_date und payment_method bleiben beim Verwerfen erhalten.
+quotes.status:    open = offen, accepted = angenommen, rejected = abgelehnt, expired = abgelaufen.
+                  Ein offenes Angebot nach valid_until wird nur als abgelaufen angezeigt; der
+                  Status ändert sich nie von selbst.
 invoices.source:  generated = im Programm erstellt, imported = vor Einführung des Programms
                   erstellte Rechnung, Original-PDF unverändert übernommen (Grund im Verlauf)
 expenses.reverse_charge:
@@ -426,6 +458,9 @@ system_events:   version = Programmversion in Betrieb genommen,
                  config_changed = Konfiguration (Absenderdaten, Aufbewahrung) geändert,
                  trigger_missing = beim Start fehlende Schutz-Trigger festgestellt und
                  wiederhergestellt
+quote_events:    created = erstellt und archiviert, status:open / status:accepted /
+                 status:rejected / status:expired = Statusänderung (alt -> neu, ggf. Grund),
+                 notes = Notiz geändert
 control_runs:    verify = Integritätsprüfung, backup = Backup,
                  restore_test = Wiederherstellungstest, export = Datenexport
                  (dieser Export selbst wird erst nach seiner Erstellung protokolliert)
@@ -439,16 +474,19 @@ einen negativen Betrag und sind nie Einnahmen; eine erstattete Stornorechnung (s
 die Einnahmen im Jahr der Auszahlung (paid_date). Für die Umsatzgrenzen des § 19 UStG zählen nur
 die Zahlungseingänge der Ausgangsrechnungen.
 
-Rechnungen, Belege und Protokolleinträge können im Programm nicht gelöscht werden; die
+Angebote (quotes) sind keine Buchungsbelege und gehen in keine Summe ein.
+
+Rechnungen, Angebote, Belege und Protokolleinträge können im Programm nicht gelöscht werden; die
 identitätsbildenden Felder sind unveränderlich.
 
 Hash-Kette
 ----------
-Die vier Protokolltabellen sind jeweils eine Hash-Kette. hash = SHA-256 über (hash des Eintrags
+Die Protokolltabellen (events, expense_events, quote_events, system_events, control_runs,
+external_receipts) sind jeweils eine Hash-Kette. hash = SHA-256 über (hash des Eintrags
 mit der nächstkleineren id, als Hex-Text; beim ersten Eintrag leer) gefolgt von der kanonischen
 Darstellung des Eintrags: JSON-Objekt aller Spalten außer hash, Schlüssel sortiert, ohne leere
-Werte (NULL und leerer Text), ohne Leerzeichen, UTF-8. state_hash in events und expense_events ist
-SHA-256 über die kanonische Darstellung des Datensatzes aus invoices bzw. expenses nach der
-Änderung, ohne die Spalte updated_at. Der jeweils letzte Eintrag je Rechnung bzw. Beleg muss zum
-exportierten Datensatz passen. Der Export wurde nur erstellt, nachdem alle Ketten geprüft waren.
+Werte (NULL und leerer Text), ohne Leerzeichen, UTF-8. state_hash in events, expense_events und
+quote_events ist SHA-256 über die kanonische Darstellung des Datensatzes aus invoices, expenses
+bzw. quotes nach der Änderung, ohne die Spalte updated_at. Der jeweils letzte Eintrag je Rechnung,
+Beleg bzw. Angebot muss zum exportierten Datensatz passen. Der Export wurde nur erstellt, nachdem alle Ketten geprüft waren.
 """
