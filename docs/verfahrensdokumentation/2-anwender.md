@@ -411,3 +411,54 @@ Pflichtgrund geöffnet (Kommandozeile: `invoices unlock-year 2025 --reason "…"
 offen ist, zeigt jede Seite einen roten Hinweis mit Datum und Grund. Nach der Korrektur das Jahr
 wieder abschließen, mit Grund (z. B. „Berichtigte EÜR abgegeben“) und neuem Abgabedatum. Jeder
 Schritt steht in `locked_years` (Hash-Kette) und im Systemprotokoll, beide sind im Datenexport.
+
+## 2.14 Anlage EÜR ausfüllen
+
+**Wo:** Seite „Jahre“, Link „Anlage EÜR“ beim Jahr. Die Seite zeigt die Zahlen des Jahres nach den
+Zeilen des Vordrucks Anlage EÜR dieses Jahres: Zeilennummer, Zeilentext wie gedruckt, Betrag, Zahl
+der Belege und den Link „Belege“ auf die Belege hinter der Zeile, jeweils mit dem Betrag, der zählt.
+Gezeigt werden nur Zeilen mit Buchungen. Darüber steht, ob die Zeilen mit der Übersicht
+übereinstimmen (Einnahmen, Ausgaben, Überschuss vor AfA); bei einer Abweichung nichts übertragen
+und den Fehler klären.
+
+**Vorher:** alle Belege des Jahres prüfen (keine „zu prüfen“ mehr), Zahlungen mit dem Kontoauszug
+abgleichen (Teil 5.2), Kategorien kontrollieren.
+
+**Übertragen:**
+
+- Die Beträge je Zeile in die gleichnamige Zeile des Vordrucks (bzw. ELSTER) übernehmen. Zeile 12
+  enthält die Zahlungseingänge abzüglich bezahlter Erstattungen (Stornorechnungen mit negativem
+  Betrag unter „Belege“).
+- Die Summenzeilen des Vordrucks (Summe Betriebseinnahmen, Summe Betriebsausgaben) bildet der
+  Vordruck bzw. ELSTER selbst; sie enthalten auch Beträge, die nicht im Programm gebucht sind.
+- **Nicht zugeordnet:** Belege, deren Kategorie keiner Zeile zugeordnet ist, stehen in den
+  „übrigen unbeschränkt abziehbaren Betriebsausgaben“ (2025: Zeile 60, 2026: Zeile 61) und sind
+  dort gekennzeichnet; die Seite nennt die Kategorien. Vor dem Übertragen prüfen, ob eine andere
+  Zeile passt. Wenn ja: die Kategorie des Belegs auf eine zugeordnete Kategorie ändern (das ist
+  eine protokollierte Änderung, im offenen Jahr möglich), oder die Zuordnung im Programm ergänzen
+  lassen (Teil 3.8). Welche Kategorie in welche Zeile geht, zeigt die Tabelle in Teil 3.8.
+- **Nicht in den Zeilen**, als Hinweis unter der Tabelle:
+  - Anlagegüter: Die AfA wird außerhalb des Programms berechnet und über die Anlage AVEÜR
+    eingetragen; die Seite nennt die Anschaffungskosten des Jahres und die Zeilen.
+  - Privatanteile gemischter Belege: In den Zeilen steht nur der betriebliche Anteil.
+  - § 13b UStG: Die Eingangsleistung steht mit ihrem Betrag in der Zeile ihrer Kategorie. Die an
+    das Finanzamt gezahlte Steuer wird mit ihrer Zahlung als Beleg mit der Kategorie
+    „Umsatzsteuer“ erfasst und erscheint dann in der Zeile „An das Finanzamt gezahlte und ggf.
+    verrechnete Umsatzsteuer“ des Zahlungsjahres.
+  - Zeile 13 („davon nicht steuerbare Umsätze …“) füllt das Programm nicht aus.
+  - Umsätze außerhalb des Programms (2.10): Ihre Einnahmen und Ausgaben stammen aus den
+    Aufzeichnungen dieser Tätigkeiten (Teil 6).
+- **Kleinunternehmerregelung entfallen:** Lag der Umsatz des Vorjahres über 25.000 € oder wurde
+  im Jahr die Grenze überschritten (2.1), füllt das Programm Zeile 12 nicht, sondern zeigt eine
+  rote Meldung: Die Einnahmen gehören dann in die Zeilen 15–17, teils mit Umsatzsteuer. Nicht
+  übertragen, mit der Steuerberatung klären.
+- **Umsatzsteuer, gezahlt vom 1. bis 10. Januar:** Die Seite weist auf den 10-Tages-Zeitraum hin
+  (§ 11 Abs. 2 Satz 2 EStG): Eine um den Jahreswechsel fällige Vorauszahlung für das Vorjahr kann
+  ins Vorjahr gehören. Das Programm bucht nach Zahlungsdatum; die Zuordnung klärt die
+  Steuerberatung.
+- **Jahr ohne hinterlegten Vordruck:** Die Seite sagt das deutlich und zeigt die Beträge nur nach
+  Bereichen, ohne Zeilennummer. Dann die Zeilen selbst nach dem Vordruck des Jahres zuordnen oder
+  das Programm um den Vordruck ergänzen lassen.
+
+**Danach:** EÜR abgeben und das Jahr abschließen (2.13). Die Zuordnung ist auch im Datenexport
+enthalten (`euer_zeilen.csv`, `euer_belege.csv`), mit der Version der Zuordnung.
