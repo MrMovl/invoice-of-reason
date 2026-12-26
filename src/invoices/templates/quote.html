@@ -7,11 +7,18 @@
     <a class="btn" href="{{ url_for('web.quote_pdf', quote_id=quote.id, inline=1) }}" target="_blank" rel="noopener">Ansehen</a>
     <a class="btn btn-primary" href="{{ url_for('web.quote_pdf', quote_id=quote.id) }}">PDF herunterladen</a>
     <a class="btn" href="{{ url_for('web.quote_new', **{'from': quote.id}) }}">Als Vorlage</a>
+    {% if not invoice_problem %}<a class="btn btn-primary" href="{{ url_for('web.invoice_new', quote=quote.id) }}">In Rechnung übernehmen</a>{% endif %}
   </div>
 </div>
 
 {% if problem %}
 <p class="flash flash-error" role="alert">Integritätsproblem: {{ problem }}. Aus Backup wiederherstellen.</p>
+{% endif %}
+{% for inv in invoices %}
+<p class="flash flash-{{ 'warn' if inv.status == 'cancelled' else 'ok' }}">Rechnung <a href="{{ url_for('web.invoice_detail', invoice_id=inv.id) }}">{{ inv.number }}</a> vom {{ inv.issue_date|de_date }} über {{ inv.amount_cents|eur }} aus diesem Angebot erstellt ({{ status_label('', inv.status) }}).</p>
+{% endfor %}
+{% if invoices and not invoice_problem %}
+<p class="hint">Alle Rechnungen aus diesem Angebot sind storniert; es kann erneut in eine Rechnung übernommen werden.</p>
 {% endif %}
 {% if expired %}
 <p class="flash flash-warn">Die Gültigkeit ist am {{ quote.valid_until|de_date }} abgelaufen. Der Status bleibt „Offen“, bis er hier geändert wird.</p>

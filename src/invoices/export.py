@@ -39,8 +39,10 @@ TABLES = {
     "quotes": "Angebote (keine Buchungsbelege: zählen weder zu Einnahmen noch zu Umsatzgrenzen)",
     "quote_events": "Änderungsprotokoll der Angebote",
 }
-FOREIGN_KEYS = {"events": ("invoice_id", "invoices"), "expense_events": ("expense_id", "expenses"),
-                "invoices": ("cancels_invoice_id", "invoices"), "quote_events": ("quote_id", "quotes")}
+# Per table, (column, referenced table) for each link; the DTD allows several ForeignKey elements.
+FOREIGN_KEYS = {"events": [("invoice_id", "invoices")], "expense_events": [("expense_id", "expenses")],
+                "invoices": [("cancels_invoice_id", "invoices"), ("from_quote_id", "quotes")],
+                "quote_events": [("quote_id", "quotes")]}
 # Columns holding ISO dates (YYYY-MM-DD). Timestamps (UTC, ISO 8601 with time) stay alphanumeric.
 DATE_COLUMNS = {"issue_date", "due_date", "paid_date", "retain_until", "expense_date", "valid_until"}
 # Money is stored as integer cents; each such column gets a derived euro column right after it.
@@ -65,6 +67,7 @@ DESCRIPTIONS = {
     "source": "Herkunft: generated = im Programm erstellt, imported = importiert",
     "kind": "Art des Dokuments: leer = Ausgangsrechnung, cancellation = Stornorechnung (negativer Betrag)",
     "cancels_invoice_id": "Bei einer Stornorechnung: Verweis auf invoices.id der stornierten Rechnung",
+    "from_quote_id": "Bei einer Rechnung aus einem angenommenen Angebot: Verweis auf quotes.id; leer = ohne Angebot",
     "pdf_path": "Pfad der archivierten PDF im Ordner archive/",
     "pdf_sha256": "SHA-256-Prüfsumme der archivierten PDF",
     "pdf_size": "Dateigröße der PDF in Bytes",
@@ -233,6 +236,9 @@ def _columns(conn: sqlite3.Connection, table: str) -> list[tuple[str, str, bool]
     return cols
 
 
+QUOTED = "SELECT from_quote_id FROM invoices WHERE substr(issue_date, 1, 4) = :year AND from_quote_id IS NOT NULL"
+
+
 def _rows(conn: sqlite3.Connection, table: str, year: str | None) -> list[sqlite3.Row]:
     booked = expenses.booking_date_sql()
     where = {
@@ -240,8 +246,11 @@ def _rows(conn: sqlite3.Connection, table: str, year: str | None) -> list[sqlite
         "events": "invoice_id IN (SELECT id FROM invoices WHERE substr(issue_date, 1, 4) = :year)",
         "expenses": f"substr({booked}, 1, 4) = :year",
         "expense_events": f"expense_id IN (SELECT id FROM expenses WHERE substr({booked}, 1, 4) = :year)",
-        "quotes": "substr(issue_date, 1, 4) = :year",
-        "quote_events": "quote_id IN (SELECT id FROM quotes WHERE substr(issue_date, 1, 4) = :year)",
+        # Quotes of the year, plus older quotes an exported invoice was created from, so that
+        # invoices.from_quote_id always finds its row.
+        "quotes": f"substr(issue_date, 1, 4) = :year OR id IN ({QUOTED})",
+        "quote_events": f"quote_id IN (SELECT id FROM quotes WHERE substr(issue_date, 1, 4) = :year) "
+                        f"OR quote_id IN ({QUOTED})",
     }.get(table) if year else None
     order = "id" if any(c["name"] == "id" for c in conn.execute(f'PRAGMA table_info("{table}")')) else "rowid"
     sql = f'SELECT * FROM "{table}"' + (f" WHERE {where}" if where else "") + f" ORDER BY {order}"
@@ -327,8 +336,10 @@ def index_xml(settings: Settings, year: str | None, tables: list[tuple[str, list
                 ET.SubElement(column, "Numeric")
             else:
                 ET.SubElement(column, "AlphaNumeric")
-        if name in FOREIGN_KEYS:
-            col, ref = FOREIGN_KEYS[name]
+        present = {col for col, _kind, _pk in cols}
+        for col, ref in FOREIGN_KEYS.get(name, []):
+            if col not in present:  # e.g. an export of a database from before the column
+                continue
             fk = ET.SubElement(layout, "ForeignKey")
             ET.SubElement(fk, "Name").text = col
             ET.SubElement(fk, "References").text = ref
@@ -392,6 +403,7 @@ die Beträge sind Endbeträge.
 Verknüpfungen
 -------------
 invoices.cancels_invoice_id -> invoices.id (Stornorechnung -> stornierte Rechnung)
+invoices.from_quote_id     -> quotes.id (Rechnung -> angenommenes Angebot, aus dem sie entstand)
 events.invoice_id          -> invoices.id
 expense_events.expense_id  -> expenses.id
 quote_events.quote_id      -> quotes.id
@@ -402,7 +414,8 @@ Alle Dateien wurden vor dem Export gegen ihre SHA-256-Prüfsumme geprüft.
 
 Auswahl bei Export eines Jahres
 -------------------------------
-Rechnungen nach Rechnungsdatum (issue_date), Angebote nach Angebotsdatum (issue_date); Belege nach Buchungsdatum: Zahlungsdatum
+Rechnungen nach Rechnungsdatum (issue_date), Angebote nach Angebotsdatum (issue_date) und dazu
+jedes ältere Angebot, aus dem eine exportierte Rechnung entstand (from_quote_id); Belege nach Buchungsdatum: Zahlungsdatum
 (paid_date), sonst Belegdatum (expense_date), sonst Tag des Hochladens. Die Änderungsprotokolle
 enthalten alle Einträge zu den exportierten Rechnungen, Angeboten und Belegen. System- und Kontrollprotokoll
 sind immer vollständig.

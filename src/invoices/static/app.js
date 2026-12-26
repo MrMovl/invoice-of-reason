@@ -64,6 +64,14 @@ document.addEventListener("DOMContentLoaded", () => {
     const sum = all.reduce((acc, row) => acc + amountOf(row.querySelector("[data-item-amount]").value), 0);
     total.hidden = all.length < 2;
     total.textContent = `Gesamtbetrag ${euro.format(sum)}`;
+    // Invoice from a quote: a non-blocking hint when the total differs from the quote.
+    const diff = document.getElementById("quote-diff");
+    if (diff) {
+      const quoted = Number(diff.dataset.quoteCents) / 100;
+      diff.hidden = Math.round(sum * 100) === Math.round(quoted * 100);
+      diff.textContent = `Hinweis: Der Gesamtbetrag ${euro.format(sum)} weicht von der Angebotssumme ` +
+        `${euro.format(quoted)} ab. Das ist erlaubt; beide Beträge werden im Verlauf festgehalten.`;
+    }
   };
 
   add.hidden = false;

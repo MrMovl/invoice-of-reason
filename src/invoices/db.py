@@ -396,6 +396,59 @@ MIGRATIONS: list[tuple[str, str | Callable[[sqlite3.Connection], None]]] = [
         BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
         """,
     ),
+    (
+        "invoices: link to the quote they were created from",
+        # Issue #24 part B. NULL for every existing row and for invoices not created from a quote;
+        # the canonical form omits NULL, so existing record hashes and state_hash stay valid. Set
+        # once on insert: an identity field, so the immutability trigger is recreated with it (it
+        # keeps its name for the trigger check). Only an ordinary invoice may carry it, and only for
+        # an accepted quote. One counting invoice per quote: a new or reopened one only while every
+        # other invoice from the quote is cancelled, and the quote stays accepted meanwhile. The
+        # same rules are checked in quotes.py / archive.py with readable messages first.
+        """
+        ALTER TABLE invoices ADD COLUMN from_quote_id INTEGER REFERENCES quotes(id);
+        CREATE INDEX idx_invoices_from_quote ON invoices(from_quote_id) WHERE from_quote_id IS NOT NULL;
+        DROP TRIGGER invoices_immutable;
+        CREATE TRIGGER invoices_immutable
+        BEFORE UPDATE OF number, issue_date, service_date, due_date, customer_name,
+            customer_street, customer_city, title, description, amount_cents, source,
+            pdf_path, pdf_sha256, pdf_size, payload_json, retain_until, created_at,
+            kind, cancels_invoice_id, from_quote_id
+        ON invoices
+        BEGIN
+            SELECT RAISE(ABORT, 'archived invoice fields are immutable');
+        END;
+        CREATE TRIGGER invoices_quote_reference
+        BEFORE INSERT ON invoices
+        WHEN NEW.from_quote_id IS NOT NULL AND (NEW.kind != '' OR NOT EXISTS (
+            SELECT 1 FROM quotes WHERE id = NEW.from_quote_id AND status = 'accepted'))
+        BEGIN
+            SELECT RAISE(ABORT, 'only an invoice may refer to a quote, and only to an accepted one');
+        END;
+        CREATE TRIGGER invoices_quote_single
+        BEFORE INSERT ON invoices
+        WHEN NEW.from_quote_id IS NOT NULL AND EXISTS (
+            SELECT 1 FROM invoices WHERE from_quote_id = NEW.from_quote_id AND status != 'cancelled')
+        BEGIN
+            SELECT RAISE(ABORT, 'a quote already has an invoice that is not cancelled');
+        END;
+        CREATE TRIGGER invoices_quote_single_reopen
+        BEFORE UPDATE OF status ON invoices
+        WHEN NEW.from_quote_id IS NOT NULL AND OLD.status = 'cancelled' AND NEW.status != 'cancelled'
+            AND EXISTS (SELECT 1 FROM invoices WHERE from_quote_id = NEW.from_quote_id AND id != NEW.id
+                        AND status != 'cancelled')
+        BEGIN
+            SELECT RAISE(ABORT, 'a quote already has an invoice that is not cancelled');
+        END;
+        CREATE TRIGGER quotes_invoiced_stay_accepted
+        BEFORE UPDATE OF status ON quotes
+        WHEN OLD.status = 'accepted' AND NEW.status != 'accepted' AND EXISTS (
+            SELECT 1 FROM invoices WHERE from_quote_id = OLD.id AND status != 'cancelled')
+        BEGIN
+            SELECT RAISE(ABORT, 'an invoiced quote stays accepted while its invoice is not cancelled');
+        END;
+        """,
+    ),
 ]
 
 

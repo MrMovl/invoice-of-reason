@@ -63,6 +63,7 @@ EVENT_LABELS = {
     "status:accepted": "Angenommen",
     "status:rejected": "Abgelehnt",
     "status:expired": "Als abgelaufen markiert",
+    "invoiced": "In Rechnung übernommen",
 }
 
 
@@ -282,7 +283,8 @@ def _customers(conn):
 
 
 def _new_form_defaults(conn) -> tuple[dict, list[dict]]:
-    """Prefilled form and its position rows; `?from=` copies customer and positions of an invoice."""
+    """Prefilled form and its position rows; `?from=` copies customer and positions of an invoice,
+    `?quote=` takes customer, positions with their amounts and service period of an accepted quote."""
     today = date.today()
     form = {
         "number": archive.next_number(conn, today.year),
@@ -302,7 +304,31 @@ def _new_form_defaults(conn) -> tuple[dict, list[dict]]:
             copied = archive.payload_items(src) or [{"title": src["title"], "description": src["description"]}]
             items = [{"title": i.get("title", ""), "description": i.get("description", ""), "amount": ""}
                      for i in copied]
+    quote_id = request.args.get("quote", type=int)
+    if quote_id:
+        src = conn.execute("SELECT * FROM quotes WHERE id = ?", (quote_id,)).fetchone()
+        if src:
+            form["from_quote"] = str(src["id"])
+            for key in ("customer_name", "customer_street", "customer_city"):
+                form[key] = src[key]
+            start, end = quotes.service_period(src["service_date"])
+            if start:
+                form["service_from"] = start.isoformat()
+                form["service_to"] = end.isoformat() if end else ""
+            # The accepted price is taken over; any change is the user's, on the form.
+            items = [{"title": i.get("title", ""), "description": i.get("description", ""),
+                      "amount": format_amount(Decimal(i["amount_cents"]) / 100).removesuffix(" €")}
+                     for i in quotes.items(src)] or items
     return form, items
+
+
+def _source_quote(conn, form):
+    """The quote a new invoice is created from (hidden field `from_quote`), for the form's notice."""
+    raw = str(form.get("from_quote") or "").strip()
+    if not raw.isdigit():
+        return None
+    return conn.execute("SELECT id, number, issue_date, amount_cents FROM quotes WHERE id = ?",
+                        (int(raw),)).fetchone()
 
 
 def _form_items(form) -> list[dict]:
@@ -326,9 +352,16 @@ def _load_sender():
 def invoice_new():
     conn = get_db()
     _load_sender()  # fail early if the sender config is missing
+    quote_id = request.args.get("quote", type=int)
+    if quote_id:
+        problem = quotes.invoice_problem(conn, quote_id)
+        if problem:
+            flash(problem, "error")
+            return redirect(url_for("web.quote_detail", quote_id=quote_id) if _source_quote(
+                conn, {"from_quote": quote_id}) else url_for("web.quote_list"))
     form, items = _new_form_defaults(conn)
     return render_template("new.html", turnover=_turnover(conn), form=form, items=items,
-                           customers=_customers(conn))
+                           customers=_customers(conn), source_quote=_source_quote(conn, form))
 
 
 @bp.post("/invoices/preview")
@@ -359,8 +392,16 @@ def invoice_create():
     except (archive.ArchiveError, LayoutOverflowError) as e:
         flash(str(e), "error")
         return render_template("new.html", turnover=_turnover(conn), form=request.form,
-                               items=_form_items(request.form), customers=_customers(conn)), 400
+                               items=_form_items(request.form), customers=_customers(conn),
+                               source_quote=_source_quote(conn, request.form)), 400
     flash("Rechnung erstellt und archiviert.", "ok")
+    if inp.from_quote_id is not None:
+        amounts = conn.execute(
+            "SELECT i.amount_cents AS invoiced, q.amount_cents AS quoted FROM invoices i "
+            "JOIN quotes q ON q.id = i.from_quote_id WHERE i.id = ?", (invoice_id,)).fetchone()
+        if amounts["invoiced"] != amounts["quoted"]:
+            flash("Hinweis: Der Rechnungsbetrag weicht vom Angebot ab. Beide Beträge stehen im Verlauf; "
+                  "den Grund bei Bedarf als Notiz festhalten.", "warn")
     return redirect(url_for("web.invoice_detail", invoice_id=invoice_id))
 
 
@@ -381,6 +422,7 @@ def invoice_detail(invoice_id: int):
     return render_template("detail.html", inv=row, events=events, problem=problem,
                            items=archive.payload_items(row),
                            links=archive.cancellation_links(get_db(), invoice_id),
+                           source_quote=_source_quote(get_db(), {"from_quote": row["from_quote_id"]}),
                            today=date.today().isoformat())
 
 
@@ -505,15 +547,8 @@ def _quote_form_defaults(conn) -> tuple[dict, list[dict]]:
                 form[key] = src[key]
             # Amounts are not copied: they are entered again on purpose, as for invoices.
             items = [{"title": i.get("title", ""), "description": i.get("description", ""), "amount": ""}
-                     for i in _quote_items(src)] or items
+                     for i in quotes.items(src)] or items
     return form, items
-
-
-def _quote_items(row) -> list[dict]:
-    """The positions of a quote, from payload_json, with amount_cents for display."""
-    payload = json.loads(row["payload_json"] or "{}")
-    return [{**i, "amount_cents": int(Decimal(str(i.get("amount", "0"))) * 100)}
-            for i in payload.get("quote", {}).get("items") or [] if isinstance(i, dict)]
 
 
 @bp.get("/quotes/new")
@@ -568,7 +603,9 @@ def quote_detail(quote_id: int):
         "SELECT * FROM quote_events WHERE quote_id = ? ORDER BY id DESC", (quote_id,)).fetchall()
     return render_template("quote.html", quote=row, events=events,
                            problem=quotes.verify_quote(settings().archive_dir, row),
-                           items=_quote_items(row), expired=quotes.is_expired(row))
+                           items=quotes.items(row), expired=quotes.is_expired(row),
+                           invoices=quotes.invoices_of(get_db(), quote_id),
+                           invoice_problem=quotes.invoice_problem(get_db(), quote_id))
 
 
 @bp.get("/quotes/<int:quote_id>/pdf")

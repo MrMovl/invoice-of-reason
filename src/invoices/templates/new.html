@@ -4,8 +4,12 @@
 {% block content %}
 <h1>Neue Rechnung</h1>
 {% include "_turnover.html" %}
+{% if source_quote %}
+<p class="flash flash-ok">Aus Angebot <a href="{{ url_for('web.quote_detail', quote_id=source_quote.id) }}">{{ source_quote.number }}</a> vom {{ source_quote.issue_date|de_date }} ({{ source_quote.amount_cents|eur }}). Kunde, Leistungszeitraum und Positionen sind übernommen und können angepasst werden; die Rechnung erhält eine eigene Rechnungsnummer und wird erst mit „Rechnung erstellen“ ausgestellt.</p>
+{% endif %}
 <form method="post" action="{{ url_for('web.invoice_create') }}" class="card form-grid">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if source_quote %}<input type="hidden" name="from_quote" value="{{ source_quote.id }}">{% endif %}
   <fieldset>
     <legend>Rechnung</legend>
     <label>Rechnungsnummer
@@ -45,6 +49,9 @@
       <button class="btn" type="button" id="item-add" hidden>Position hinzufügen</button>
       <p class="items-total" id="items-total" hidden></p>
     </div>
+    {% if source_quote %}
+    <p class="hint span-2" id="quote-diff" data-quote-cents="{{ source_quote.amount_cents }}" hidden></p>
+    {% endif %}
     <p class="hint span-2">Kleinunternehmer nach § 19 UStG, keine Umsatzsteuer. Mehrere Positionen
       werden einzeln mit ihrem Betrag gedruckt, darunter der Gesamtbetrag.</p>
     <details class="span-2 number-override" {{ 'open' if form.limit_override }}>

@@ -14,6 +14,9 @@
 {% if problem %}
 <p class="flash flash-error" role="alert">Integritätsproblem: {{ problem }}. Aus Backup wiederherstellen.</p>
 {% endif %}
+{% if source_quote %}
+<p class="flash flash-ok">Aus Angebot <a href="{{ url_for('web.quote_detail', quote_id=source_quote.id) }}">{{ source_quote.number }}</a> vom {{ source_quote.issue_date|de_date }} ({{ source_quote.amount_cents|eur }}).</p>
+{% endif %}
 {% if links.cancels %}
 <p class="flash flash-warn">Storno der Rechnung <a href="{{ url_for('web.invoice_detail', invoice_id=links.cancels.id) }}">{{ links.cancels.number }}</a> vom {{ links.cancels.issue_date|de_date }}.</p>
 {% elif links.cancelled_by %}
