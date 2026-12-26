@@ -25,6 +25,8 @@ nicht überschreiben und die Änderungshistorie (6.6) pflegen.
 
 - Installation dieses Programms: Server (Gerät, Standort), Zugang (Domain, vorgeschalteter Webserver),
   Speicherort der Installation, wer Zugriff auf den Server und seine Dateien hat und wie
+- Aufbewahrung des Server-Journals (journald), in dem jeder Fehlversuch an der Anmeldung mit voller
+  IP-Adresse steht (Teil 3.2, `login_events`): Speicherdauer bzw. Größengrenze
 - Lesender Zugriff auf die Berichtsdatei per SSH (Dienst `report`): ob eingerichtet, seit wann,
   welcher Rechner bzw. wer den Schlüssel hat, wo er liegt
 - Geschäftskonto: Bank, Form der Kontoauszüge (PDF/CSV), wo und wie lange sie abgelegt werden

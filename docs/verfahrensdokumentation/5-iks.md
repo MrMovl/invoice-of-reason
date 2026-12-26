@@ -9,6 +9,7 @@ entsprechend der Unternehmensgröße (Rz. 15).
 | Kontrolle | Zweck | Wann | Nachweis |
 |---|---|---|---|
 | Zugangskontrolle | nur berechtigter Zugriff | jede Anfrage | Anmeldung erforderlich (Teil 4.2) |
+| Anmeldeprotokoll | Zugriffe und Angriffsversuche bleiben nachvollziehbar | jede Anmeldung, jeder Fehlversuch, jede Abmeldung, jede abgewiesene Sitzung | `login_events` (nur anfügbar, Hash-Kette, Teil 3.2), Seite „Anmeldeprotokoll“ mit Filtern; Hinweis bei der Anmeldung und auf der Seite, wenn seit der vorherigen Anmeldung 10 oder mehr Versuche fehlgeschlagen sind |
 | Eingabeprüfung | plausible Daten | bei jeder Eingabe | Fehlermeldung; ungültige Daten werden nicht gespeichert (Beträge > 0, max. 2 Nachkommastellen, gültige Daten, Pflichtfelder, Leistungszeitraum) |
 | Storno mit Dokument | Der Kunde erhält ein Dokument, das eindeutig auf die Rechnung verweist (Rz. 64) | bei jedem Storno einer versandten Rechnung | Stornorechnung mit Nummer, Verweis und Grund; Verlaufseinträge in beiden Richtungen |
 | Eindeutigkeit des Stornos | Keine doppelte oder widersprüchliche Stornierung | bei jedem Storno | Eindeutiger Index und Trigger in der Datenbank; Statusänderungen an stornierten Rechnungen gesperrt |
@@ -50,6 +51,7 @@ Backups-Seite einsehbar.
 | Warnungen prüfen (Nummernkreis, ungeprüfte Belege, mögliche Doppelerfassungen über den Filter der Ausgabenliste, eigene Rechnungen unter den Belegen, überfällige Rechnungen, Integritätsprüfung) | monatlich | – |
 | Verworfene Belege durchsehen: Grund nachvollziehbar, kein echter Beleg darunter | jährlich vor der EÜR | Filter „Verworfen“, Verlaufseinträge `voided` |
 | Kontrollprotokoll auf fehlgeschlagene Sicherungen prüfen | monatlich | Einträge `backup` |
+| Anmeldeprotokoll durchsehen: jede Anmeldung eine eigene (Zeit, Netz, Browser), keine Anmeldung zu einer Zeit, in der nicht gearbeitet wurde, Häufungen von Fehlversuchen; bei einer fremden Anmeldung Passwort und `INVOICES_SECRET_KEY` wechseln und den Vorfall in Teil 6 festhalten | monatlich; sofort, wenn der Hinweis auf viele Fehlversuche erscheint | Seite „Anmeldeprotokoll“; Vorfälle in Teil 6 |
 | Wiederherstellungstest einer auswärtigen Sicherung | jährlich | Eintrag `restore_test` |
 | Verfahrensdokumentation mit dem eingesetzten Programm abgleichen (Rz. 101) | bei jeder Programmänderung und jährlich | git-Historie dieser Dokumentation |
 | Nach dem Jahresende: Einnahmen und Ausgaben des Jahres exportieren und mit der EÜR abstimmen; auf der Seite „Anlage EÜR“ nicht zugeordnete Kategorien klären, bevor die Zeilen übertragen werden | jährlich | Export im Kontrollprotokoll, `euer_zeilen.csv` |

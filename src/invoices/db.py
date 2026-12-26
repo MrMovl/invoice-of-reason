@@ -546,6 +546,34 @@ MIGRATIONS: list[tuple[str, str | Callable[[sqlite3.Connection], None]]] = [
         END;
         """,
     ),
+    (
+        "login log: authentication events",
+        # GOBD.md item 14. A new append-only, hash-chained table: no existing row, hash or trigger
+        # changes. One row per login, logout or rejected session; repeated failures are collapsed
+        # into one row with a count (loginlog.py). The IP is stored shortened (IPv4 /24, IPv6 /48),
+        # never a password. `event` has no CHECK so later events (auditor login, Z1) need no rebuild;
+        # loginlog.py only writes known ones.
+        """
+        CREATE TABLE login_events (
+            id          INTEGER PRIMARY KEY,
+            at          TEXT NOT NULL,              -- UTC, the latest attempt the row stands for
+            first_at    TEXT,                       -- UTC, the first one when count > 1
+            event       TEXT NOT NULL,
+            account     TEXT NOT NULL DEFAULT '',   -- a known account name only, never free input
+            role        TEXT NOT NULL DEFAULT '',   -- owner; later auditor
+            ip          TEXT NOT NULL DEFAULT '',   -- shortened network, e.g. 192.0.2.0/24
+            user_agent  TEXT NOT NULL DEFAULT '',   -- truncated
+            count       INTEGER NOT NULL DEFAULT 1 CHECK (count >= 1),
+            detail      TEXT NOT NULL DEFAULT '',
+            hash        TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX idx_login_events_at ON login_events(at);
+        CREATE TRIGGER login_events_append_only_update BEFORE UPDATE ON login_events
+        BEGIN SELECT RAISE(ABORT, 'the login log is append-only'); END;
+        CREATE TRIGGER login_events_append_only_delete BEFORE DELETE ON login_events
+        BEGIN SELECT RAISE(ABORT, 'the login log is append-only'); END;
+        """,
+    ),
 ]
 
 
@@ -630,7 +658,7 @@ def _statements(sql: str) -> list[str]:
 # to NULL or '' therefore leave existing hashes valid; other defaults need a re-seal migration.
 
 CHAINED_TABLES = ("events", "expense_events", "system_events", "control_runs", "external_receipts",
-                  "quote_events", "locked_years")
+                  "quote_events", "locked_years", "login_events")
 RECORD_OF = {"events": ("invoices", "invoice_id"), "expense_events": ("expenses", "expense_id"),
              "quote_events": ("quotes", "quote_id")}
 UNHASHED_RECORD_COLUMNS = ("updated_at",)

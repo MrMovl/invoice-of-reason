@@ -121,6 +121,9 @@ plain-HTTP hop from Caddy needs no `X-Forwarded-Proto` handling.
 Every failed login writes one line `login failed ip=<ip>` to stdout. The `app` service logs to
 journald with the tag `invoices`, so fail2ban can match it, e.g. with a filter
 `failregex = ^login failed ip=<HOST>$` and `journalmatch = SYSLOG_IDENTIFIER=invoices`.
+Logins, failures and logouts are also kept in the login log in the database (page
+"Anmeldeprotokoll"), with the IP shortened to its network; a failed write there goes to stderr as
+`login log write failed: ...` and never blocks a login.
 
 ## Operations
 

@@ -41,6 +41,11 @@ TABLES = {
     "locked_years": "Jahressperre (EÜR abgegeben): Sperren eines Jahres nach Abgabe der EÜR und Wiederöffnen, mit Grund. "
                     "Ein Jahr ist gesperrt, solange sein letzter Eintrag lock ist",
 }
+# Tables left out on purpose. The login log (GOBD.md item 14) documents access to the program, not
+# a business transaction: it is no Buchungsbeleg and no record of the books, so it is not part of
+# the data access of Rz. 158 ff., and it holds personal data (networks of IP addresses) of the
+# owner and of strangers. It stays in every backup and is shown in the program.
+NOT_EXPORTED = {"login_events"}
 # Derived analyses, computed at export time and not stored in the database (docs/GOBD.md item 13).
 EUER_TABLES = {
     "euer_zeilen": "Auswertung: Einnahmen und Ausgaben je Jahr nach den Zeilen der Anlage EÜR (Zufluss-/Abflussprinzip, "
@@ -283,7 +288,7 @@ def _create_export(settings: Settings, year: str | None) -> Path:
 def _table_names(conn: sqlite3.Connection) -> list[str]:
     present = [r[0] for r in conn.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
-    return [t for t in TABLES if t in present] + [t for t in present if t not in TABLES]
+    return [t for t in TABLES if t in present] + [t for t in present if t not in TABLES and t not in NOT_EXPORTED]
 
 
 def _columns(conn: sqlite3.Connection, table: str) -> list[tuple[str, str, bool]]:
@@ -497,6 +502,9 @@ expenses/             Die hochgeladenen Belege im Originalformat, Pfad wie in ex
 
 Weitere Tabellen, die eine spätere Programmversion anlegt, liegen ebenfalls als CSV bei und sind in
 index.xml beschrieben. Alle Spalten der Datenbank sind enthalten, es wird nichts herausgefiltert.
+Nicht enthalten ist nur das Anmeldeprotokoll (login_events): Es dokumentiert den Zugriff auf das
+Programm, keine Geschäftsvorfälle, und enthält personenbezogene Daten. Es liegt in jeder
+Datensicherung und ist im Programm einsehbar.
 
 Format der CSV-Dateien
 ----------------------

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Anmeldeprotokoll{% endblock %}
+{% block content %}
+<h1>Anmeldeprotokoll</h1>
+
+<p class="lede">Anmeldungen, Fehlversuche, Abmeldungen und abgewiesene Sitzungen. Einträge können nicht geändert oder gelöscht werden. Die IP-Adresse steht nur gekürzt im Protokoll (IPv4 auf /24, IPv6 auf /48); Passwörter und unbekannte Benutzernamen werden nie gespeichert. Wiederholte Fehlversuche eines Clients innerhalb einer Minute stehen als ein Sammeleintrag mit Anzahl im Protokoll. Zeiten in UTC.</p>
+
+{% if failures >= threshold %}
+<p class="flash flash-warn" role="status">{{ failures }} fehlgeschlagene Anmeldeversuche seit der vorherigen Anmeldung. Wenn sie nicht von Ihnen stammen: Passwort prüfen und die Netze unten mit den eigenen vergleichen.</p>
+{% endif %}
+
+<form method="get" class="filters">
+  <select name="event" aria-label="Ereignis">
+    <option value="">Alle Ereignisse</option>
+    {% for key, label in event_labels.items() %}<option value="{{ key }}" {{ 'selected' if key == event }}>{{ label }}</option>{% endfor %}
+  </select>
+  <label>von <input type="date" name="von" value="{{ date_from }}"></label>
+  <label>bis <input type="date" name="bis" value="{{ date_to }}"></label>
+  <button class="btn" type="submit">Filtern</button>
+</form>
+
+{% if rows %}
+<div class="table-wrap card">
+<table>
+  <thead><tr><th>Zeitpunkt</th><th>Ereignis</th><th class="num">Anzahl</th><th>Konto</th><th>Netz</th><th>Browser</th><th>Details</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td><time>{% if r.first_at %}{{ r.first_at[:10]|de_date }} {{ r.first_at[11:16] }} bis {% endif %}{{ r.at[:10]|de_date }} {{ r.at[11:16] }} UTC</time></td>
+    <td>{% if r.event == 'login_ok' %}<span class="badge badge-paid">{{ event_labels.get(r.event, r.event) }}</span>{% elif r.event in ('login_failed', 'login_locked', 'session_rejected') %}<span class="badge badge-overdue">{{ event_labels.get(r.event, r.event) }}</span>{% else %}{{ event_labels.get(r.event, r.event) }}{% endif %}</td>
+    <td class="num">{{ r.count }}</td>
+    <td>{{ r.account }}{% if r.role %} <small class="muted">({{ r.role }})</small>{% endif %}</td>
+    <td><code>{{ r.ip }}</code></td>
+    <td class="muted"><small>{{ r.user_agent }}</small></td>
+    <td class="muted">{{ r.detail }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if rows|length == limit %}<p class="muted">Die neuesten {{ limit }} Einträge; ältere über die Datumsfilter.</p>{% endif %}
+{% else %}
+<p class="card empty">Keine Einträge{% if event or date_from or date_to %} für diese Filter{% endif %}.</p>
+{% endif %}
+{% endblock %}

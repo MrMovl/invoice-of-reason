@@ -29,6 +29,9 @@ Technische Details zu Befehlen: `README.md`, `docs/BACKUP.md`, `docs/EXPORT.md` 
   nach 5 Fehlversuchen je Client.
 - Die Sperre zählt je IP-Adresse des Clients, die Caddy dem Programm übergibt; zusätzlich sperrt
   fail2ban wiederholt fehlschlagende Adressen auf Serverebene (4.1).
+- Anmeldungen, Fehlversuche, Abmeldungen und abgewiesene Sitzungen stehen dauerhaft im
+  Anmeldeprotokoll (`login_events`, Hash-Kette, IP-Adresse nur gekürzt; Teil 3.2), einsehbar auf
+  der Seite „Anmeldeprotokoll“. Durchsicht: Teil 5.2.
 - Wer Zugriff auf den Server und seine Dateien hat und wie (z. B. SSH mit Schlüssel): Teil 6.
 - Optional nur lesender Zugriff auf Geschäftszahlen: Der Dienst `report` schreibt stündlich eine
   Berichtsdatei (`invoices report --json`, Datenbank nur lesend geöffnet, keine Änderungen). Ein
