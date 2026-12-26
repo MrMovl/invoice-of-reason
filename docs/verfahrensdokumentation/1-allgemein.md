@@ -12,7 +12,9 @@ erfüllt folgende Funktionen:
 - **Belegsicherung und Grundaufzeichnung der Ausgaben:** Eingangsrechnungen und Quittungen werden
   als Datei hochgeladen, unverändert archiviert und mit Buchungsdaten (Lieferant, Datum, Betrag,
   Kategorie, Zahlungsart, Zahlungsdatum) versehen.
-- **Archiv:** Unveränderbare Aufbewahrung aller Rechnungen und Belege mit Prüfsummen und
+- **Angebote:** Erstellen von Angeboten als PDF mit eigenem Nummernkreis; sie sind keine
+  Buchungsbelege und gehen in keine Summe ein (Teil 2.12).
+- **Archiv:** Unveränderbare Aufbewahrung aller Rechnungen, Angebote und Belege mit Prüfsummen und
   lückenloser Änderungshistorie.
 - **Übersicht:** Einnahmen und Ausgaben je Jahr nach Zahlungsdatum (Zufluss-/Abflussprinzip) als
   Grundlage der Einnahmen-Überschuss-Rechnung. Als Anlagegut markierte Belege sind getrennt

@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Angebote{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Angebote</h1>
+  <form method="get" class="filters">
+    <select name="year" aria-label="Jahr">
+      <option value="">Alle Jahre</option>
+      {% for y in years %}<option value="{{ y }}" {{ 'selected' if y == year }}>{{ y }}</option>{% endfor %}
+    </select>
+    <select name="status" aria-label="Status">
+      <option value="">Alle Status</option>
+      {% for key, label in quote_status_labels.items() %}<option value="{{ key }}" {{ 'selected' if key == status }}>{{ label }}</option>{% endfor %}
+      <option value="overdue" {{ 'selected' if status == 'overdue' }}>Gültigkeit abgelaufen, noch offen</option>
+    </select>
+    <input type="search" name="q" value="{{ q }}" placeholder="Nummer, Kunde, Titel" aria-label="Suche">
+    <button class="btn" type="submit">Filtern</button>
+  </form>
+  <div class="actions">
+    <a class="btn btn-primary" href="{{ url_for('web.quote_new') }}">Neues Angebot <span class="arrow" aria-hidden="true">→</span></a>
+  </div>
+</div>
+
+{% if number_findings %}
+<div class="flash flash-warn" role="status">
+  <p>Nummernkreis der Angebote prüfen: Angebotsnummern sollen lückenlos fortlaufend sein.</p>
+  <ul>{% for message in number_findings %}<li>{{ message }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<p class="hint">Angebote sind keine Buchungsbelege: Sie zählen nicht zu Einnahmen, Umsatz oder Umsatzgrenze und haben einen eigenen Nummernkreis.</p>
+
+<dl class="stats">
+  <div><dt>Angebote</dt><dd>{{ totals.count }}</dd></div>
+  <div><dt>Offen</dt><dd>{{ totals.open|eur }}{% if totals.overdue %} <span class="badge badge-overdue">{{ totals.overdue }} abgelaufen</span>{% endif %}</dd></div>
+  <div><dt>Angenommen</dt><dd>{{ totals.accepted|eur }}</dd></div>
+</dl>
+
+{% if rows %}
+<div class="table-wrap card">
+<table>
+  <thead>
+    <tr><th>Nummer</th><th>Datum</th><th>Gültig bis</th><th>Kunde</th><th>Leistung</th><th class="num">Betrag</th><th>Status</th><th><span class="sr-only">PDF</span></th></tr>
+  </thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td><a href="{{ url_for('web.quote_detail', quote_id=r.id) }}"><strong>{{ r.number }}</strong></a></td>
+      <td>{{ r.issue_date|de_date }}</td>
+      <td>{{ r.valid_until|de_date }}</td>
+      <td>{{ r.customer_name }}</td>
+      <td class="truncate" title="{{ r.title }}">{{ r.title }}</td>
+      <td class="num">{{ r.amount_cents|eur }}</td>
+      <td>
+        {% if r.status == 'open' and r.valid_until < today %}
+          <span class="badge badge-overdue" title="Gültigkeit abgelaufen, Status noch offen">Abgelaufen</span>
+        {% else %}
+          <span class="badge badge-{{ r.status }}">{{ quote_status_labels[r.status] }}</span>
+        {% endif %}
+      </td>
+      <td><a href="{{ url_for('web.quote_pdf', quote_id=r.id) }}">PDF</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="card empty">Keine Angebote gefunden. <a href="{{ url_for('web.quote_new') }}">Erstes Angebot erstellen</a>.</p>
+{% endif %}
+{% endblock %}

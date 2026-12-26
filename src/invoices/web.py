@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 from decimal import Decimal
 from pathlib import Path
@@ -27,7 +27,7 @@ from flask import (
 )
 from markupsafe import Markup
 
-from . import archive, auth, backup, chain, db, einvoice, expenses, export, system, turnover
+from . import archive, auth, backup, chain, db, einvoice, expenses, export, quotes, system, turnover
 from .config import ConfigError, load_sender
 from .pdf import LayoutOverflowError, format_amount, format_date
 
@@ -60,6 +60,9 @@ EVENT_LABELS = {
     "sealed": "Versiegelt",
     "voided": "Verworfen",
     "unvoided": "Verwerfen aufgehoben",
+    "status:accepted": "Angenommen",
+    "status:rejected": "Abgelehnt",
+    "status:expired": "Als abgelaufen markiert",
 }
 
 
@@ -137,6 +140,7 @@ def inject_globals():
         "status_label": archive.status_label,
         "expense_status_labels": EXPENSE_STATUS_LABELS,
         "payment_labels": archive.PAYMENT_METHODS,
+        "quote_status_labels": quotes.STATUS_NAMES,
         "current_user": session.get("user"),
         "app_version": system.app_version(),
     }
@@ -440,6 +444,169 @@ def invoice_notes(invoice_id: int):
     return redirect(url_for("web.invoice_detail", invoice_id=invoice_id))
 
 
+# ── Quotes (Angebote) ─────────────────────────────────────────────────────
+# Own table and own pages: nothing here reads or changes `invoices` beyond customer autofill.
+
+
+@bp.get("/quotes")
+@auth.login_required
+def quote_list():
+    conn = get_db()
+    years = [r[0] for r in conn.execute("SELECT DISTINCT substr(issue_date, 1, 4) FROM quotes ORDER BY 1 DESC")]
+    year = request.args.get("year", "")
+    status = request.args.get("status", "")
+    q = request.args.get("q", "").strip()
+    today = date.today().isoformat()
+
+    where, params = [], []
+    if year:
+        where.append("substr(issue_date, 1, 4) = ?")
+        params.append(year)
+    if status == "overdue":
+        # Shown as expired, still open: nothing changes the status by itself.
+        where.append("status = 'open' AND valid_until < ?")
+        params.append(today)
+    elif status in quotes.STATUS_NAMES:
+        where.append("status = ?")
+        params.append(status)
+    if q:
+        where.append("(number LIKE ? OR customer_name LIKE ? OR title LIKE ?)")
+        params += [f"%{q}%"] * 3
+    sql = "SELECT * FROM quotes"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    rows = conn.execute(sql + " ORDER BY issue_date DESC, number DESC", params).fetchall()
+    totals = {
+        "count": len(rows),
+        "open": sum(r["amount_cents"] for r in rows if r["status"] == "open" and r["valid_until"] >= today),
+        "accepted": sum(r["amount_cents"] for r in rows if r["status"] == "accepted"),
+        "overdue": sum(1 for r in rows if quotes.is_expired(r)),
+    }
+    return render_template("quotes.html", rows=rows, years=years, year=year, status=status, q=q,
+                           totals=totals, today=today, number_findings=quotes.number_findings(conn))
+
+
+def _quote_form_defaults(conn) -> tuple[dict, list[dict]]:
+    """Prefilled form; `?from=` copies customer and positions of an earlier quote."""
+    today = date.today()
+    form = {
+        "number": quotes.next_number(conn, today.year),
+        "issue_date": today.isoformat(),
+        "service_from": today.isoformat(),
+        "service_to": "",
+        "valid_until": (today + timedelta(days=quotes.DEFAULT_VALID_DAYS)).isoformat(),
+    }
+    items = [{"title": "", "description": "", "amount": ""}]
+    copy_id = request.args.get("from", type=int)
+    if copy_id:
+        src = conn.execute("SELECT * FROM quotes WHERE id = ?", (copy_id,)).fetchone()
+        if src:
+            for key in ("customer_name", "customer_street", "customer_city"):
+                form[key] = src[key]
+            # Amounts are not copied: they are entered again on purpose, as for invoices.
+            items = [{"title": i.get("title", ""), "description": i.get("description", ""), "amount": ""}
+                     for i in _quote_items(src)] or items
+    return form, items
+
+
+def _quote_items(row) -> list[dict]:
+    """The positions of a quote, from payload_json, with amount_cents for display."""
+    payload = json.loads(row["payload_json"] or "{}")
+    return [{**i, "amount_cents": int(Decimal(str(i.get("amount", "0"))) * 100)}
+            for i in payload.get("quote", {}).get("items") or [] if isinstance(i, dict)]
+
+
+@bp.get("/quotes/new")
+@auth.login_required
+def quote_new():
+    conn = get_db()
+    _load_sender()
+    form, items = _quote_form_defaults(conn)
+    return render_template("quote_new.html", form=form, items=items, customers=quotes.customers(conn))
+
+
+@bp.post("/quotes/preview")
+@auth.login_required
+def quote_preview():
+    try:
+        pdf = quotes.render(quotes.parse_quote_form(request.form), _load_sender())
+    except (archive.ArchiveError, LayoutOverflowError) as e:
+        return Response(f"Vorschau nicht möglich: {e}", status=400, mimetype="text/plain")
+    return Response(pdf, mimetype="application/pdf",
+                    headers={"Content-Disposition": 'inline; filename="Vorschau.pdf"'})
+
+
+@bp.post("/quotes")
+@auth.login_required
+def quote_create():
+    conn = get_db()
+    s = settings()
+    try:
+        inp = quotes.parse_quote_form(request.form)
+        system.record_config(conn, s)
+        quote_id = quotes.issue_quote(conn, s.archive_dir, inp, _load_sender(), s.retention_years)
+    except (archive.ArchiveError, LayoutOverflowError) as e:
+        flash(str(e), "error")
+        return render_template("quote_new.html", form=request.form, items=_form_items(request.form),
+                               customers=quotes.customers(conn)), 400
+    flash("Angebot erstellt und archiviert.", "ok")
+    return redirect(url_for("web.quote_detail", quote_id=quote_id))
+
+
+def _get_quote(quote_id: int):
+    row = get_db().execute("SELECT * FROM quotes WHERE id = ?", (quote_id,)).fetchone()
+    if row is None:
+        abort(404)
+    return row
+
+
+@bp.get("/quotes/<int:quote_id>")
+@auth.login_required
+def quote_detail(quote_id: int):
+    row = _get_quote(quote_id)
+    events = get_db().execute(
+        "SELECT * FROM quote_events WHERE quote_id = ? ORDER BY id DESC", (quote_id,)).fetchall()
+    return render_template("quote.html", quote=row, events=events,
+                           problem=quotes.verify_quote(settings().archive_dir, row),
+                           items=_quote_items(row), expired=quotes.is_expired(row))
+
+
+@bp.get("/quotes/<int:quote_id>/pdf")
+@auth.login_required
+def quote_pdf(quote_id: int):
+    row = _get_quote(quote_id)
+    path = settings().archive_dir / row["pdf_path"]
+    if not path.is_file():
+        abort(404, "PDF fehlt im Archiv.")
+    return send_file(path, mimetype="application/pdf", as_attachment=not request.args.get("inline"),
+                     download_name=Path(row["pdf_path"]).name)
+
+
+@bp.post("/quotes/<int:quote_id>/status")
+@auth.login_required
+def quote_status(quote_id: int):
+    _get_quote(quote_id)
+    status = request.form.get("status", "")
+    try:
+        quotes.set_status(get_db(), quote_id, status, request.form.get("note", ""))
+        flash(f"Status: {quotes.STATUS_NAMES[status]}.", "ok")
+    except archive.ArchiveError as e:
+        flash(str(e), "error")
+    return redirect(url_for("web.quote_detail", quote_id=quote_id))
+
+
+@bp.post("/quotes/<int:quote_id>/notes")
+@auth.login_required
+def quote_notes(quote_id: int):
+    _get_quote(quote_id)
+    try:
+        quotes.set_notes(get_db(), quote_id, request.form.get("notes", ""))
+        flash("Notiz gespeichert.", "ok")
+    except archive.ArchiveError as e:
+        flash(str(e), "error")
+    return redirect(url_for("web.quote_detail", quote_id=quote_id))
+
+
 # ── Expenses ──────────────────────────────────────────────────────────────
 
 
@@ -713,13 +880,14 @@ def expense_file(expense_id: int):
 @auth.login_required
 def backup_list():
     conn = get_db()
-    problems = archive.verify_all(conn, settings().archive_dir) \
+    problems = archive.verify_all(conn, settings().archive_dir) + quotes.verify_all(conn, settings().archive_dir) \
         + expenses.verify_all(conn, settings().expenses_dir) + chain.verify_chains(conn)
     count = conn.execute("SELECT COUNT(*) FROM invoices").fetchone()[0]
     expense_count = conn.execute("SELECT COUNT(*) FROM expenses").fetchone()[0]
     runs = conn.execute("SELECT * FROM control_runs ORDER BY id DESC LIMIT 20").fetchall()
     return render_template("backups.html", backups=backup.list_backups(settings()),
                            problems=problems, count=count, expense_count=expense_count, runs=runs,
+                           quote_count=quotes.count(conn),
                            control_labels=CONTROL_LABELS, exports=export.list_exports(settings()),
                            export_years=export.export_years(conn))
 

@@ -177,6 +177,8 @@ td.num { font-family: var(--mono); font-size: 14px; }
 .badge-cancelled, .badge-void { background: rgba(26, 43, 53, .07); color: var(--soft); text-decoration: line-through; }
 .badge-overdue { background: var(--warn-bg); color: var(--warn); }
 .badge-late { background: var(--err-bg); color: var(--err); }
+.badge-accepted { background: var(--ok-bg); color: var(--ok); }
+.badge-rejected, .badge-expired { background: rgba(26, 43, 53, .07); color: var(--soft); }
 
 /* Invoice positions on the new-invoice form */
 .items { display: grid; gap: 16px; }

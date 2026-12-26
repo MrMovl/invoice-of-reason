@@ -211,6 +211,11 @@ def validate_number(conn: sqlite3.Connection, number: str) -> str:
         )
     if conn.execute("SELECT 1 FROM invoices WHERE number = ?", (number,)).fetchone():
         raise ArchiveError(f"Rechnungsnummer {number} ist bereits vergeben.")
+    # Identifiers stay unambiguous both ways: no invoice takes a quote number (quotes.py checks
+    # the other direction). The table is missing on a database from before the quotes migration.
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'quotes'").fetchone() \
+            and conn.execute("SELECT 1 FROM quotes WHERE number = ?", (number,)).fetchone():
+        raise ArchiveError(f"{number} ist bereits eine Angebotsnummer.")
     return number
 
 
@@ -337,15 +342,17 @@ def form_list(form, name: str) -> list[str]:
     return list(value) if isinstance(value, (list, tuple)) else [value]
 
 
-def parse_items(form) -> tuple[LineItem, ...]:
+def parse_items(form, document: str = "Rechnung") -> tuple[LineItem, ...]:
     """The positions from the repeated fields item_title, item_description and item_amount.
-    At least one is needed; rows left completely empty are ignored, so an added row may stay blank."""
+    At least one is needed; rows left completely empty are ignored, so an added row may stay blank.
+    `document` names the document in the messages (quotes use the same positions)."""
     titles = form_list(form, "item_title")
     descriptions = form_list(form, "item_description")
     amounts = form_list(form, "item_amount")
     rows = max(len(titles), len(descriptions), len(amounts))
     if rows > MAX_ITEMS:
-        raise ArchiveError(f"Mehr als {MAX_ITEMS} Positionen passen nicht auf eine Rechnung.")
+        raise ArchiveError(f"Mehr als {MAX_ITEMS} Positionen passen nicht auf "
+                           f"{'ein Angebot' if document == 'Angebot' else 'eine Rechnung'}.")
     items = []
     for i in range(rows):
         title = titles[i] if i < len(titles) else ""
@@ -364,7 +371,7 @@ def parse_items(form) -> tuple[LineItem, ...]:
         except ArchiveError as e:
             raise ArchiveError(f"{prefix}{e}") from None
     if not items:
-        raise ArchiveError("Die Rechnung braucht mindestens eine Position.")
+        raise ArchiveError(f"{'Das Angebot' if document == 'Angebot' else 'Die Rechnung'} braucht mindestens eine Position.")
     return tuple(items)
 
 

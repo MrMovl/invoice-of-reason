@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% from "_invoice_items.html" import item_row %}
+{% block title %}Neues Angebot{% endblock %}
+{% block content %}
+<h1>Neues Angebot</h1>
+<form method="post" action="{{ url_for('web.quote_create') }}" class="card form-grid">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <fieldset>
+    <legend>Angebot</legend>
+    <label>Angebotsnummer
+      <input name="number" value="{{ form.number or '' }}" maxlength="40" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]*">
+    </label>
+    <label>Angebotsdatum
+      <input name="issue_date" type="date" value="{{ form.issue_date or '' }}" required>
+    </label>
+    <label>Leistungsdatum
+      <input name="service_from" type="date" value="{{ form.service_from or '' }}" required>
+    </label>
+    <label>Leistung bis <small>(optional, für Zeiträume)</small>
+      <input name="service_to" type="date" value="{{ form.service_to or '' }}">
+    </label>
+    <label>Angebot gültig bis
+      <input name="valid_until" type="date" value="{{ form.valid_until or '' }}" required>
+    </label>
+    <details class="span-2 number-override" {{ 'open' if form.number_override }}>
+      <summary>Abweichende Nummer</summary>
+      <label class="check"><input type="checkbox" name="number_override" value="1" {{ 'checked' if form.number_override }}> Abweichende Nummer bewusst verwenden</label>
+      <label>Grund <small>(wird im Verlauf protokolliert)</small>
+        <input name="number_reason" value="{{ form.number_reason or '' }}" maxlength="200">
+      </label>
+      <p class="hint">Angebote haben einen eigenen Nummernkreis nach dem Schema A-JJJJ-NNN, fortlaufend ohne Lücken. Rechnungsnummern bleiben davon unberührt.</p>
+    </details>
+  </fieldset>
+
+  {% include "_customer_fields.html" %}
+
+  <fieldset>
+    <legend>Leistungen</legend>
+    <div class="span-2 items" id="items">
+      {% for item in items %}{{ item_row(item, loop.index) }}{% endfor %}
+    </div>
+    <template id="item-template">{{ item_row() }}</template>
+    <div class="span-2 items-foot">
+      <button class="btn" type="button" id="item-add" hidden>Position hinzufügen</button>
+      <p class="items-total" id="items-total" hidden></p>
+    </div>
+    <p class="hint span-2">Kleinunternehmer nach § 19 UStG, keine Umsatzsteuer. Ein Angebot ist keine Rechnung: Es zählt weder zu den Einnahmen noch zur Umsatzgrenze und hat kein Zahlungsziel.</p>
+  </fieldset>
+
+  <div class="actions">
+    <button class="btn" type="submit" formaction="{{ url_for('web.quote_preview') }}" formtarget="_blank">Vorschau</button>
+    <button class="btn btn-primary" type="submit">Angebot erstellen</button>
+    <p class="hint">Erstellte Angebote werden unveränderbar archiviert. Vorher Vorschau prüfen.</p>
+  </div>
+</form>
+{% endblock %}

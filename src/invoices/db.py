@@ -335,6 +335,67 @@ MIGRATIONS: list[tuple[str, str | Callable[[sqlite3.Connection], None]]] = [
             CHECK (business_percent IS NULL OR business_percent BETWEEN 0 AND 99);
         """,
     ),
+    (
+        "quotes (Angebote) and their history",
+        # A quote is not a Buchungsbeleg: nothing is owed or received. Its own table keeps every sum,
+        # number range and check over `invoices` untouched by construction (quotes.py). New tables
+        # only: no existing row, hash or trigger changes. The history is a hash chain created with
+        # its hash columns, like external_receipts. Positions live in payload_json, as on invoices.
+        """
+        CREATE TABLE quotes (
+            id              INTEGER PRIMARY KEY,
+            number          TEXT NOT NULL UNIQUE,      -- A-YYYY-NNN, own range
+            issue_date      TEXT NOT NULL,             -- ISO, Angebotsdatum
+            service_date    TEXT NOT NULL,             -- as printed
+            valid_until     TEXT NOT NULL,             -- ISO, "Angebot gültig bis"
+            customer_name   TEXT NOT NULL,
+            customer_street TEXT NOT NULL DEFAULT '',
+            customer_city   TEXT NOT NULL DEFAULT '',
+            title           TEXT NOT NULL,
+            description     TEXT NOT NULL DEFAULT '',
+            amount_cents    INTEGER NOT NULL CHECK (amount_cents > 0),
+            status          TEXT NOT NULL DEFAULT 'open'
+                            CHECK (status IN ('open', 'accepted', 'rejected', 'expired')),
+            notes           TEXT NOT NULL DEFAULT '',
+            pdf_path        TEXT NOT NULL UNIQUE,      -- relative to the archive dir
+            pdf_sha256      TEXT NOT NULL,
+            pdf_size        INTEGER NOT NULL,
+            payload_json    TEXT NOT NULL,             -- full input incl. sender snapshot
+            retain_until    TEXT NOT NULL,             -- ISO date
+            created_at      TEXT NOT NULL,
+            updated_at      TEXT NOT NULL
+        );
+        CREATE INDEX idx_quotes_issue_date ON quotes(issue_date);
+        CREATE TRIGGER quotes_no_delete
+        BEFORE DELETE ON quotes
+        BEGIN
+            SELECT RAISE(ABORT, 'archived quotes cannot be deleted');
+        END;
+        CREATE TRIGGER quotes_immutable
+        BEFORE UPDATE OF id, number, issue_date, service_date, valid_until, customer_name,
+            customer_street, customer_city, title, description, amount_cents, pdf_path,
+            pdf_sha256, pdf_size, payload_json, retain_until, created_at
+        ON quotes
+        BEGIN
+            SELECT RAISE(ABORT, 'archived quote fields are immutable');
+        END;
+
+        CREATE TABLE quote_events (
+            id          INTEGER PRIMARY KEY,
+            quote_id    INTEGER NOT NULL REFERENCES quotes(id),
+            at          TEXT NOT NULL,
+            action      TEXT NOT NULL,
+            detail      TEXT NOT NULL DEFAULT '',
+            hash        TEXT NOT NULL DEFAULT '',
+            state_hash  TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX idx_quote_events_quote ON quote_events(quote_id);
+        CREATE TRIGGER quote_events_append_only_update BEFORE UPDATE ON quote_events
+        BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
+        CREATE TRIGGER quote_events_append_only_delete BEFORE DELETE ON quote_events
+        BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
+        """,
+    ),
 ]
 
 
@@ -410,7 +471,7 @@ def _statements(sql: str) -> list[str]:
 #
 # Triggers stop accidental changes, but anyone with the database file can drop them. Every log
 # table is therefore a hash chain: each row stores sha256(previous hash + row content). Events on
-# invoices and expenses also store the hash of the record's full state after the change, so a
+# invoices, expenses and quotes also store the hash of the record's full state after the change, so a
 # silent UPDATE of a record or an edited, inserted or removed log entry breaks verification.
 # Removing the newest entries is only detectable against a copy of the chain head, which every
 # backup manifest records.
@@ -418,8 +479,10 @@ def _statements(sql: str) -> list[str]:
 # Canonical form: JSON of all columns, sorted, with NULL and '' omitted. New columns that default
 # to NULL or '' therefore leave existing hashes valid; other defaults need a re-seal migration.
 
-CHAINED_TABLES = ("events", "expense_events", "system_events", "control_runs", "external_receipts")
-RECORD_OF = {"events": ("invoices", "invoice_id"), "expense_events": ("expenses", "expense_id")}
+CHAINED_TABLES = ("events", "expense_events", "system_events", "control_runs", "external_receipts",
+                  "quote_events")
+RECORD_OF = {"events": ("invoices", "invoice_id"), "expense_events": ("expenses", "expense_id"),
+             "quote_events": ("quotes", "quote_id")}
 UNHASHED_RECORD_COLUMNS = ("updated_at",)
 
 
@@ -536,6 +599,10 @@ def add_event(conn: sqlite3.Connection, invoice_id: int, action: str, detail: st
 def add_expense_event(conn: sqlite3.Connection, expense_id: int, action: str, detail: str = "") -> None:
     _append(conn, "expense_events",
             {"expense_id": expense_id, "at": now_iso(), "action": action, "detail": detail})
+
+
+def add_quote_event(conn: sqlite3.Connection, quote_id: int, action: str, detail: str = "") -> None:
+    _append(conn, "quote_events", {"quote_id": quote_id, "at": now_iso(), "action": action, "detail": detail})
 
 
 def add_system_event(conn: sqlite3.Connection, action: str, detail: str = "") -> None:

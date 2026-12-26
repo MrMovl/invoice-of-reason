@@ -17,7 +17,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import archive, chain, db, expenses, system
+from . import archive, chain, db, expenses, quotes, system
 from .config import Settings
 
 BACKUP_RE = re.compile(r"^invoices-backup-\d{8}-\d{6}\.tar\.gz$")
@@ -65,6 +65,7 @@ def _create_backup(settings: Settings) -> Path:
         try:
             db.init_db(src)
             problems = archive.verify_all(src, settings.archive_dir) \
+                + quotes.verify_all(src, settings.archive_dir) \
                 + expenses.verify_all(src, settings.expenses_dir) + chain.verify_chains(src)
             if problems:
                 raise BackupError(
@@ -183,6 +184,7 @@ def restore_test(settings: Settings, path: Path) -> str:
             conn = db.connect(target / "invoices.sqlite3")
             try:
                 problems = archive.verify_all(conn, target / "archive") \
+                    + quotes.verify_all(conn, target / "archive") \
                     + expenses.verify_all(conn, target / "expenses") + chain.verify_chains(conn)
                 # The live database must still contain what this backup saw.
                 live = db.connect(settings.db_path)
@@ -192,6 +194,7 @@ def restore_test(settings: Settings, path: Path) -> str:
                     live.close()
                 invoices = conn.execute("SELECT COUNT(*) FROM invoices").fetchone()[0]
                 documents = conn.execute("SELECT COUNT(*) FROM expenses").fetchone()[0]
+                quote_count = quotes.count(conn)
             finally:
                 conn.close()
         if problems:
@@ -199,6 +202,6 @@ def restore_test(settings: Settings, path: Path) -> str:
     except (BackupError, OSError, tarfile.TarError, sqlite3.DatabaseError) as e:
         record_run(settings, "restore_test", False, f"{path.name}: {e}")
         raise BackupError(str(e)) from e
-    summary = f"{path.name}: {invoices} Rechnungen, {documents} Belege wiederhergestellt und geprüft"
+    summary = f"{path.name}: {invoices} Rechnungen, {quote_count} Angebote, {documents} Belege wiederhergestellt und geprüft"
     record_run(settings, "restore_test", True, summary)
     return summary
