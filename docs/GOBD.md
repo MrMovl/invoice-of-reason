@@ -21,7 +21,7 @@ Numbers are stable; they are referenced from PRs, code comments and the question
 | 3 | Complete change log | done: old → new values, reasons required, config changes logged |
 | 4 | Z3 export | done: CSV + `index.xml` + DTD, see [EXPORT.md](EXPORT.md); **open:** a test import into IDEA |
 | 5 | Control log, restore test | done: `control_runs`, `invoices restore-test` |
-| 6 | Off-site backup | **open:** needs a provider decision, see [BACKUP.md](BACKUP.md) |
+| 6 | Off-site backup | provider decided (2026-09-20): Hetzner Storage Box BX11 in Germany, restic over SFTP, see [BACKUP.md](BACKUP.md); **open:** verify the setup against a real Storage Box, including a restore test |
 | 7 | Receive e-invoices | done: XRechnung XML and ZUGFeRD, kept unchanged |
 | 8 | Completeness and timeliness checks | done: number gaps, 10-day review, category, payment method |
 | 9 | Cancellation document | done: Stornorechnung, see [CANCELLATION.md](CANCELLATION.md) |
@@ -40,6 +40,7 @@ Numbers are stable; they are referenced from PRs, code comments and the question
 | 22 | External receipts for the § 19 limits | done: append-only table, counted by the monitor |
 | 23 | § 13b in foreign currency | done: hint pointing to the BMF average rate (§ 16 Abs. 6 UStG) |
 | 25 | Business share of mixed expenses | done: percentage per document, only that share is deducted |
+| 26 | Wrong uploads on the expense side | done: own invoices refused, near-duplicate hint, voiding in its own block with a reason each way and a `voided` event, payment data kept (GitHub issue #23) |
 
 ## What is open
 
@@ -50,10 +51,11 @@ Numbers are stable; they are referenced from PRs, code comments and the question
    organisational controls actually performed. Template:
    [6-betrieb-vorlage.md](verfahrensdokumentation/6-betrieb-vorlage.md); the filled-in version
    never belongs in this repository.
-2. **Off-site backup (#6).** Everything a copy needs is in `backups/` on the server; the options
-   are in [BACKUP.md](BACKUP.md). The decryption key has to stay available for the whole retention
-   period (Rz. 134), a restore test belongs in the control log once a year, and a location outside
-   the EU may need approval (§ 146 Abs. 2b AO).
+2. **Off-site backup (#6).** The target is decided: a Hetzner Storage Box BX11 in Germany, written
+   with restic over SFTP by `scripts/offsite-backup.sh` (see [BACKUP.md](BACKUP.md)). Still open:
+   running the setup against the real Storage Box and recording a first off-site restore test in
+   the control log. The decryption key has to stay available for the whole retention period
+   (Rz. 134), and a restore test belongs in the control log once a year.
 3. **Test import of the export (#4).** `index.xml` is validated against the official DTD in the
    tests, but the ZIP has never been imported into the tax office's audit software (IDEA).
 4. **Optional items #11–#15** as listed in the table.
@@ -70,7 +72,7 @@ Short map from the GoBD to the implementation; details in the Verfahrensdokument
 | Zeitgerechtheit | 45–52 | 10-day review warning, recorded capture and booking dates |
 | Unveränderbarkeit | 58–60, 107–112 | triggers, write-once files, SHA-256, change log with old → new, hash chain over all logs |
 | IKS | 100–102 | automatic checks and the control log, see [5-iks.md](verfahrensdokumentation/5-iks.md) |
-| Datensicherheit | 103–106 | access control, daily verified backup, restore test (off-site still open) |
+| Datensicherheit | 103–106 | access control, daily verified backup, restore test, off-site copy to a Storage Box (setup still to be verified) |
 | Aufbewahrung, Formate | 113–144 | received format kept unchanged, e-invoices whole, minimum retention per record, nothing deleted |
 | Verfahrensdokumentation | 151–155 | parts 1–5 public, part 6 private |
 | Datenzugriff Z1–Z3 | 158–178 | screen access, filtered analyses, ZIP export with `index.xml` and DTD |
@@ -100,37 +102,25 @@ Programmidentität. Rules that follow:
   live on the server or in a private repository, never here.
 - Test fixtures stay synthetic.
 
-## Status
+## Where the items were built
 
-| # | Item | State |
+The status table at the top is the only current state. Branches of the items built after the
+first pass, for the git history:
+
+| # | Item | Branch |
 |---|---|---|
-| 1 | Verfahrensdokumentation | public part 1–5 and template for the private part in `docs/verfahrensdokumentation/`; private part 6 to be filled in |
-| 2 | Programmidentität | done |
-| 3 | Complete change log | done |
-| 4 | Z3 export | done; `index.xml` validated against the official DTD in the tests, a test import into IDEA is still open |
-| 5 | Control log, restore test | done |
-| 6 | Off-site backup | open, needs a decision |
-| 7 | Receive e-invoices | done |
-| 8 | Completeness and timeliness checks | done |
-| 9 | Storno document | open, ask a Steuerberater |
-| 10 | Hash chain, trigger check | done |
-| 11–15 | P3 | open |
-
-### Follow-up review (§ 34a UStDV, § 19 UStG, GoBD 2025)
-
-| # | Item | State |
-|---|---|---|
-| 16 | § 19 note in the 2025 wording (§ 34a Nr. 5 UStDV) | done (`fix/small-business-note`); invoices created before keep the old sentence |
-| 17 | Docs: GoBD second amendment (BMF 14.07.2025), retention since BEG IV | done (`gobd/legal-state-2025`); no code change needed |
-| 18 | Reverse charge flag on expenses (§ 13b UStG) | done (`gobd/reverse-charge`) |
-| 19 | Capital assets excluded from the expense total | done (`gobd/capital-assets`); register and AfA stay outside |
-| 20 | Turnover limit monitor (§ 19 UStG since 2025) | done (`gobd/turnover-limit`) |
-| 23 | § 13b in foreign currency: conversion hint | done (`gobd/rc-currency`) |
-| 24 | § 13b hint: no false positive when the document charges VAT | done (`fix/reverse-charge-false-positive`) |
-| 22 | External receipts for the § 19 limits | done (`gobd/external-receipts`) |
-| 21 | Hotfix: cancelling a paid invoice erased the receipt | done (`fix/paid-cancellation`); paid → cancelled refused, lost receipts reported |
-| 9 | Cancellation document | done (`gobd/cancellation`), see [CANCELLATION.md](CANCELLATION.md) |
-| 25 | Business share of mixed expenses (§ 4 Abs. 4 EStG) | done (`feat/business-share`); reason required, § 13b base unchanged |
+| 9 | Cancellation document | `gobd/cancellation` |
+| 16 | § 19 note in the 2025 wording | `fix/small-business-note` |
+| 17 | GoBD second amendment, retention since BEG IV | `gobd/legal-state-2025` |
+| 18 | Reverse charge flag on expenses | `gobd/reverse-charge` |
+| 19 | Capital assets excluded from the expense total | `gobd/capital-assets` |
+| 20 | Turnover limit monitor | `gobd/turnover-limit` |
+| 21 | Hotfix: cancelling a paid invoice erased the receipt | `fix/paid-cancellation` |
+| 22 | External receipts for the § 19 limits | `gobd/external-receipts` |
+| 23 | § 13b in foreign currency | `gobd/rc-currency` |
+| 24 | § 13b hint: no false positive when the document charges VAT | `fix/reverse-charge-false-positive` |
+| 25 | Business share of mixed expenses | `feat/business-share` |
+| 26 | Wrong uploads on the expense side | `fix/expense-void` |
 
 ## Questions for the Steuerberater
 
@@ -169,6 +159,20 @@ questions are kept privately outside this repository.
    refund reduce the § 19 turnover of the refund year, of the receipt year, or not at all? The tool
    subtracts nothing from the turnover and shows the refund separately in the cash overview, where
    it counts in the year it is paid out. (#9, #20, #21)
+9. **Voided expenses and their payment data.** A voided expense keeps its payment date and method,
+   the conservative choice: nothing that happened is erased. Is that right for a document that was
+   genuinely paid but turns out not to be a business expense? And must "privately caused"
+   (privat veranlasst, paid from the business account) be a distinct outcome from a plain wrong
+   upload, because it affects the EÜR differently (Entnahme)? Today both are "void" with the reason
+   in the note; a partly private expense uses the business share instead (#25). (#26)
+10. **Documents from a previous year.** May a document found late simply be booked now with its own
+    dates (so it counts in the year of payment), or does it need a correction procedure, in
+    particular when the EÜR of that year is already filed? The tool books it with its own dates
+    and has no year lock yet (#12). (#26)
+11. **Third-party personal data in a document.** If someone whose personal data appears in an
+    uploaded document demands erasure (Art. 17 DSGVO), does the retention duty of § 147 AO override
+    it (Art. 17 Abs. 3 lit. b DSGVO), and are restricted access or redaction of a copy permissible?
+    The tool deletes nothing and takes no position on this yet. (#26)
 
 ### Decided
 
@@ -189,3 +193,4 @@ questions are kept privately outside this repository.
    e-invoices, checks, hash chain, Verfahrensdokumentation.
 2. Review against § 34a UStDV, § 19 UStG and the GoBD 2025 (#16–#20).
 3. Second review: hotfix #21, cancellation document #9, external receipts #22, currency hint #23.
+4. Wrong uploads on the expense side (#26, GitHub issue #23).

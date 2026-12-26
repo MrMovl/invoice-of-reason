@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import date
+from datetime import date, datetime
 from functools import lru_cache
 from decimal import Decimal
 from pathlib import Path
@@ -25,6 +25,7 @@ from flask import (
     session,
     url_for,
 )
+from markupsafe import Markup
 
 from . import archive, auth, backup, chain, db, einvoice, expenses, export, system, turnover
 from .config import ConfigError, load_sender
@@ -57,6 +58,8 @@ EVENT_LABELS = {
     "status:paid": "Als bezahlt markiert",
     "status:cancelled": "Storniert",
     "sealed": "Versiegelt",
+    "voided": "Verworfen",
+    "unvoided": "Verwerfen aufgehoben",
 }
 
 
@@ -78,6 +81,12 @@ def eur_filter(cents: int) -> str:
 @bp.app_template_filter("de_date")
 def de_date_filter(iso: str | None) -> str:
     return format_date(date.fromisoformat(iso)) if iso else ""
+
+
+@bp.app_template_filter("local_date")
+def local_date_filter(timestamp: str | None) -> str:
+    """A logged UTC timestamp as the server's local date, the date a note written then carries."""
+    return format_date(datetime.fromisoformat(timestamp).astimezone().date()) if timestamp else ""
 
 
 @bp.app_template_filter("money")
@@ -479,6 +488,7 @@ def expense_list():
     status = request.args.get("status", "")
     category = request.args.get("category", "")
     review = request.args.get("review", "")
+    dup = request.args.get("dup", "")
     rc = request.args.get("rc", "")
     asset = request.args.get("asset", "")
     q = request.args.get("q", "").strip()
@@ -501,6 +511,8 @@ def expense_list():
         params.append(category)
     if review:
         where.append("reviewed = 0 AND status != 'void'")
+    if dup:
+        where.append(expenses.near_duplicate_sql())
     if q:
         where.append("(vendor LIKE ? OR invoice_number LIKE ? OR category LIKE ? OR notes LIKE ?"
                      " OR original_filename LIKE ? OR doc_text LIKE ?)")
@@ -515,11 +527,17 @@ def expense_list():
         "paid": sum(r["amount_cents"] or 0 for r in rows if r["status"] == "paid"),
         "open": sum(r["amount_cents"] or 0 for r in rows if r["status"] == "open"),
         "to_review": sum(1 for r in rows if not r["reviewed"] and r["status"] != "void"),
+        # Only the year filter applies: the count says how many voided documents exist, even
+        # while another status or a search is selected.
+        "void": conn.execute(
+            "SELECT COUNT(*) FROM expenses WHERE status = 'void'"
+            + (f" AND substr({booked}, 1, 4) = ?" if year else ""), (year,) if year else ()).fetchone()[0],
     }
     late = {r["id"] for r in rows if expenses.review_overdue(r)}
     return render_template("expenses.html", rows=rows, years=years, year=year, status=status,
                            category=category, categories=_categories(conn), review=review,
                            q=q, totals=totals, late=late, review_days=expenses.REVIEW_DAYS, rc=rc, asset=asset,
+                           dup=dup, own_invoices=expenses.own_invoice_findings(conn),
                            rc_summary=expenses.reverse_charge_summary(
                                conn, int(year) if re.fullmatch(r"\d{4}", year) else date.today().year))
 
@@ -545,6 +563,9 @@ def expense_upload():
             data = f.read(expenses.MAX_FILE_SIZE + 1)
             created.append(expenses.store_upload(conn, s.expenses_dir, data, f.filename,
                                                  s.retention_years))
+        except expenses.OwnInvoiceError as e:
+            errors.append(Markup('{}: {} <a href="{}">Rechnung {} öffnen</a>').format(
+                f.filename, str(e), url_for("web.invoice_detail", invoice_id=e.invoice_id), e.number))
         except archive.ArchiveError as e:
             errors.append(f"{f.filename}: {e}")
     for message in errors:
@@ -554,6 +575,12 @@ def expense_upload():
         return redirect(url_for("web.expense_detail", expense_id=created[0]))
     if created:
         flash(f"{len(created)} Belege hochgeladen. Bitte die erkannten Werte prüfen.", "ok")
+        for exp_id in created:
+            row = _get_expense(exp_id)
+            if expenses.near_duplicates(conn, row):
+                flash(Markup('<a href="{}">{}</a>: möglicherweise schon erfasst, bitte prüfen.').format(
+                    url_for("web.expense_detail", expense_id=exp_id),
+                    row["vendor"] or row["original_filename"]), "warn")
     return redirect(url_for("web.expense_list", review=1 if created else None))
 
 
@@ -608,6 +635,11 @@ def expense_detail(expense_id: int, form=None):
                            invoice=invoice, invoice_error=invoice_error,
                            review_late=expenses.review_overdue(row), review_days=expenses.REVIEW_DAYS,
                            categories=_categories(conn), next_review=next_review,
+                           duplicates=expenses.near_duplicates(conn, row),
+                           void_event=conn.execute(
+                               "SELECT * FROM expense_events WHERE expense_id = ? AND action = 'voided'"
+                               " ORDER BY id DESC LIMIT 1", (expense_id,)).fetchone()
+                           if row["status"] == "void" else None,
                            today=date.today().isoformat())
 
 
@@ -627,6 +659,32 @@ def expense_update(expense_id: int):
             "SELECT id FROM expenses WHERE reviewed = 0 AND status != 'void' ORDER BY id LIMIT 1").fetchone()
         if nxt:
             return redirect(url_for("web.expense_detail", expense_id=nxt["id"]))
+    return redirect(url_for("web.expense_detail", expense_id=expense_id))
+
+
+@bp.post("/expenses/<int:expense_id>/void")
+@auth.login_required
+def expense_void(expense_id: int):
+    _get_expense(expense_id)
+    try:
+        expenses.void_expense(get_db(), expense_id, request.form.get("reason", ""))
+    except archive.ArchiveError as e:
+        flash(str(e), "error")
+    else:
+        flash("Beleg verworfen. Er bleibt archiviert, zählt aber nicht mehr mit.", "ok")
+    return redirect(url_for("web.expense_detail", expense_id=expense_id))
+
+
+@bp.post("/expenses/<int:expense_id>/unvoid")
+@auth.login_required
+def expense_unvoid(expense_id: int):
+    _get_expense(expense_id)
+    try:
+        status = expenses.unvoid_expense(get_db(), expense_id, request.form.get("reason", ""))
+    except archive.ArchiveError as e:
+        flash(str(e), "error")
+    else:
+        flash(f"Verwerfen aufgehoben, Status jetzt „{EXPENSE_STATUS_LABELS[status]}“. Buchungsdaten prüfen.", "ok")
     return redirect(url_for("web.expense_detail", expense_id=expense_id))
 
 

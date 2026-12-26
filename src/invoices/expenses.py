@@ -89,6 +89,16 @@ class DuplicateError(ArchiveError):
         self.expense_id = expense_id
 
 
+class OwnInvoiceError(ArchiveError):
+    """The upload is a PDF this tool archived as an issued invoice: income, not an expense."""
+
+    def __init__(self, invoice_id: int, number: str):
+        super().__init__(f"Diese Datei ist die eigene Ausgangsrechnung {number}, keine Ausgabe. "
+                         "Nicht als Beleg hochgeladen.")
+        self.invoice_id = invoice_id
+        self.number = number
+
+
 def detect_type(data: bytes) -> str:
     """By content, not by file name. XML counts only if it parses as an e-invoice."""
     for ext, (magic, _mime) in DOC_TYPES.items():
@@ -120,6 +130,12 @@ def store_upload(
         raise ArchiveError("Datei zu groß (max. 20 MB pro Beleg).")
     doc_type = detect_type(data)
     sha = sha256_bytes(data)
+    # An own invoice uploaded as an expense would count the income as a cost (invoice_import
+    # checks the same two tables the other way round). Checked first, so a second upload of an own
+    # invoice that slipped in before this check says what it is, not only "already uploaded".
+    own = conn.execute("SELECT id, number FROM invoices WHERE pdf_sha256 = ?", (sha,)).fetchone()
+    if own:
+        raise OwnInvoiceError(own["id"], own["number"])
     existing = conn.execute("SELECT id FROM expenses WHERE doc_sha256 = ?", (sha,)).fetchone()
     if existing:
         raise DuplicateError(existing["id"])
@@ -190,6 +206,52 @@ def store_upload(
     return expense_id
 
 
+def near_duplicates(conn: sqlite3.Connection, row) -> list[dict]:
+    """Other non-void expenses that look like the same document: same vendor and invoice number,
+    or same amount and document date. Catches a re-downloaded PDF whose bytes differ, which the
+    hash check cannot see. Only a warning: two real purchases can share an amount and a day."""
+    if row["status"] == "void":
+        return []
+    found = {}
+    if row["vendor"].strip() and row["invoice_number"].strip():
+        for other in conn.execute(
+            "SELECT id, vendor, invoice_number, expense_date, amount_cents FROM expenses"
+            " WHERE id != ? AND status != 'void' AND lower(trim(vendor)) = lower(trim(?))"
+            " AND lower(trim(invoice_number)) = lower(trim(?)) ORDER BY id",
+            (row["id"], row["vendor"], row["invoice_number"]),
+        ):
+            found[other["id"]] = {**dict(other), "reason": "gleicher Lieferant und gleiche Rechnungsnummer"}
+    if row["amount_cents"] and row["expense_date"]:
+        for other in conn.execute(
+            "SELECT id, vendor, invoice_number, expense_date, amount_cents FROM expenses"
+            " WHERE id != ? AND status != 'void' AND amount_cents = ? AND expense_date = ? ORDER BY id",
+            (row["id"], row["amount_cents"], row["expense_date"]),
+        ):
+            found.setdefault(other["id"], {**dict(other), "reason": "gleicher Betrag und gleiches Rechnungsdatum"})
+    return [found[k] for k in sorted(found)]
+
+
+def own_invoice_findings(conn: sqlite3.Connection) -> list[str]:
+    """Non-void expenses whose document is an invoice issued by this tool (same SHA-256), e.g.
+    uploaded before the upload refused them. Report only; the fix is to void them."""
+    return [f"Beleg {r['id']} ist die eigene Ausgangsrechnung {r['number']} und zählt als Ausgabe. "
+            "Bitte verwerfen."
+            for r in conn.execute(
+                "SELECT e.id, i.number FROM expenses e JOIN invoices i ON i.pdf_sha256 = e.doc_sha256"
+                " WHERE e.status != 'void' ORDER BY e.id")]
+
+
+def near_duplicate_sql(alias: str = "expenses") -> str:
+    """SQL condition: the row `alias` is not void and has a near-duplicate (see near_duplicates)."""
+    a = alias
+    return (f"{a}.status != 'void' AND EXISTS (SELECT 1 FROM expenses o WHERE o.id != {a}.id"
+            f" AND o.status != 'void' AND ((trim({a}.vendor) != '' AND trim({a}.invoice_number) != ''"
+            f" AND lower(trim(o.vendor)) = lower(trim({a}.vendor))"
+            f" AND lower(trim(o.invoice_number)) = lower(trim({a}.invoice_number)))"
+            f" OR ({a}.amount_cents IS NOT NULL AND {a}.expense_date IS NOT NULL"
+            f" AND o.amount_cents = {a}.amount_cents AND o.expense_date = {a}.expense_date)))")
+
+
 def charged_vat(invoice: einvoice.EInvoice | None, text: str) -> str:
     """The VAT rate the document charges ("19 %"), or '' if it charges none.
 
@@ -232,7 +294,8 @@ def reverse_charge_hint(invoice: einvoice.EInvoice | None, text: str) -> str:
 
 
 def parse_expense_form(form) -> dict:
-    """Validate the review form. A voided expense (wrong upload) needs no booking data.
+    """Validate the review form. A voided expense (wrong upload) needs no booking data, and the
+    form leaves its payment data alone: voiding keeps it, see void_expense.
     The category is the minimum business assignment (GoBD Rz. 50); a paid expense needs its
     payment method (Rz. 79)."""
     status = form.get("status") or ""
@@ -258,6 +321,8 @@ def parse_expense_form(form) -> dict:
         "business_percent": _business_percent(form.get("business_percent")),  # None = 100 %
         "notes": _clean_notes(form.get("notes")),
     }
+    if status == "void":
+        del values["paid_date"], values["payment_method"]
     if values["status"] != "void" and values["business_percent"] is not None and not values["notes"]:
         # The Aufteilungsmaßstab belongs to the record, not only its result: a share has to be
         # explained to be verifiable (§ 4 Abs. 4 EStG, H 4.7 EStH; GoBD Rz. 50).
@@ -378,8 +443,10 @@ def update_expense(conn: sqlite3.Connection, expense_id: int, values: dict) -> N
     row = conn.execute("SELECT * FROM expenses WHERE id = ?", (expense_id,)).fetchone()
     if row is None:
         raise ArchiveError("Beleg nicht gefunden.")
-    if values["status"] == "void" and row["status"] != "void" and not values["notes"]:
-        raise ArchiveError("Grund für das Verwerfen fehlt (Notiz).")
+    if (values["status"] == "void") != (row["status"] == "void"):
+        # A note written earlier must not pass as the reason (GoBD Rz. 64): voiding and its
+        # reversal each take their own reason, see void_expense and unvoid_expense.
+        raise ArchiveError("Verwerfen und Zurückholen nur über den Abschnitt „Verwerfen“, mit Grund.")
     changes = [
         f"{FIELD_LABELS[k]}: {_show(k, row[k])} → {_show(k, v)}"
         for k, v in values.items() if row[k] != v
@@ -391,6 +458,92 @@ def update_expense(conn: sqlite3.Connection, expense_id: int, values: dict) -> N
         if changes or not row["reviewed"]:
             db.add_expense_event(conn, expense_id, "reviewed" if not row["reviewed"] else "updated",
                                  "; ".join(changes))
+
+
+VOID_REASON_MAX = 500
+
+
+def _append_note(notes: str, line: str) -> str:
+    notes = f"{notes}\n{line}" if notes else line
+    if len(notes) > 2000:
+        raise ArchiveError("Notiz wäre zu lang (max. 2000 Zeichen). Notiz kürzen oder kürzeren Grund angeben.")
+    return notes
+
+
+def void_expense(conn: sqlite3.Connection, expense_id: int, reason: str, today: date | None = None) -> None:
+    """Void a wrong upload (own invoice, private receipt, wrong file, duplicate). Nothing is
+    deleted: the document stays archived and in the export, only the booking stops counting.
+    The reason belongs to this step and is appended to the note; an older note does not count.
+    Payment data stays: a voided expense may still have been paid, and erasing it would lose
+    information (the mistake fixed for invoices in #21). The event records the status before, which
+    unvoid_expense restores."""
+    reason = _clean(reason, "Grund für das Verwerfen", VOID_REASON_MAX)
+    row = conn.execute("SELECT * FROM expenses WHERE id = ?", (expense_id,)).fetchone()
+    if row is None:
+        raise ArchiveError("Beleg nicht gefunden.")
+    if row["status"] == "void":
+        raise ArchiveError("Beleg ist bereits verworfen.")
+    today = today or date.today()
+    notes = _append_note(row["notes"], f"Verworfen am {format_date(today)}: {reason}")
+    with conn:
+        # The status check in the WHERE clause makes a concurrent second void a no-op, not a
+        # second event.
+        cur = conn.execute("UPDATE expenses SET status = 'void', notes = ?, updated_at = ?"
+                           " WHERE id = ? AND status = ?",
+                           (notes, db.now_iso(), expense_id, row["status"]))
+        if cur.rowcount == 0:
+            raise ArchiveError("Beleg wurde inzwischen geändert. Bitte neu laden.")
+        db.add_expense_event(conn, expense_id, "voided",
+                             f"Status: {_show('status', row['status'])} → Verworfen; Grund: {quote(reason)}")
+
+
+VOIDED_FROM = re.compile(r"Status: (\S+) → Verworfen")
+
+
+def _state_before_void(conn: sqlite3.Connection, expense_id: int) -> tuple[str | None, bool]:
+    """Status and review state right before the last void, read from the log. Also finds voids
+    from before the `voided` action, which were logged as `reviewed`/`updated` with the same text.
+    Reviewed before the void means a `reviewed` event earlier than the voiding one."""
+    names = {label: key for key, label in STATUS_NAMES.items()}
+    for event in conn.execute("SELECT id, action, detail FROM expense_events WHERE expense_id = ?"
+                              " ORDER BY id DESC", (expense_id,)):
+        match = VOIDED_FROM.search(event["detail"])
+        if match:
+            reviewed = conn.execute(
+                "SELECT 1 FROM expense_events WHERE expense_id = ? AND action = 'reviewed' AND id < ?",
+                (expense_id, event["id"])).fetchone() is not None
+            return names.get(match.group(1)), reviewed
+    return None, False
+
+
+def unvoid_expense(conn: sqlite3.Connection, expense_id: int, reason: str, today: date | None = None) -> str:
+    """Take back a void that was a mistake, again with its own reason. The status from before
+    the void comes back (from the log; if none is found: paid with a stored payment method, else
+    open). An expense that was unreviewed before the void, or whose booking data is incomplete,
+    needs a review again. Returns the new status."""
+    reason = _clean(reason, "Grund für das Zurückholen", VOID_REASON_MAX)
+    row = conn.execute("SELECT * FROM expenses WHERE id = ?", (expense_id,)).fetchone()
+    if row is None:
+        raise ArchiveError("Beleg nicht gefunden.")
+    if row["status"] != "void":
+        raise ArchiveError("Beleg ist nicht verworfen.")
+    today = today or date.today()
+    before, was_reviewed = _state_before_void(conn, expense_id)
+    status = before if before in ("paid", "open") else ("paid" if row["payment_method"] else "open")
+    complete = all(row[k] for k in ("vendor", "expense_date", "amount_cents", "category")) \
+        and (status != "paid" or bool(row["payment_method"]))
+    reviewed = was_reviewed and complete
+    notes = _append_note(row["notes"], f"Verwerfen aufgehoben am {format_date(today)}: {reason}")
+    with conn:
+        cur = conn.execute("UPDATE expenses SET status = ?, notes = ?, reviewed = ?, updated_at = ?"
+                           " WHERE id = ? AND status = 'void'",
+                           (status, notes, int(reviewed), db.now_iso(), expense_id))
+        if cur.rowcount == 0:
+            raise ArchiveError("Beleg wurde inzwischen geändert. Bitte neu laden.")
+        db.add_expense_event(conn, expense_id, "unvoided",
+                             f"Status: Verworfen → {_show('status', status)}; Grund: {quote(reason)}"
+                             + ("" if reviewed else "; erneut prüfen"))
+    return status
 
 
 def booking_date_sql() -> str:

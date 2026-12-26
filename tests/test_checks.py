@@ -128,8 +128,7 @@ def test_unreviewed_expense_is_late_after_ten_days(store):
     assert not expenses.review_overdue(row, today=uploaded + timedelta(days=10))
     assert expenses.review_overdue(row, today=uploaded + timedelta(days=11))
 
-    expenses.update_expense(conn, exp_id, expenses.parse_expense_form(
-        {"status": "void", "notes": "Fehl-Upload"}))
+    expenses.void_expense(conn, exp_id, "Fehl-Upload")
     row = conn.execute("SELECT * FROM expenses WHERE id = ?", (exp_id,)).fetchone()
     assert not expenses.review_overdue(row, today=uploaded + timedelta(days=30))
 

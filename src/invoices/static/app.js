@@ -22,6 +22,13 @@ document.addEventListener("click", (event) => {
   if (dialog && typeof dialog.showModal === "function") dialog.showModal();
 });
 
+// Ask before submitting forms marked with data-confirm="<question>". Without JS the form still
+// needs its required reason, which is the real safeguard.
+document.addEventListener("submit", (event) => {
+  const question = event.target.dataset && event.target.dataset.confirm;
+  if (question && !window.confirm(question)) event.preventDefault();
+});
+
 // Invoice positions: add and remove rows and show the running total. Without JS the form keeps
 // the single position it is rendered with, which is what most invoices need.
 document.addEventListener("DOMContentLoaded", () => {
