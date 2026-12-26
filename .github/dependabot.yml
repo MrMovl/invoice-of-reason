@@ -1,0 +1,22 @@
+# Dependency update PRs. No pip ecosystem on purpose: production installs Python packages from
+# Debian trixie (python3-flask, python3-reportlab, gunicorn), not from PyPI, and the bounds in
+# pyproject.toml follow those Debian versions. Debian package fixes arrive by rebuilding the image
+# (see .github/workflows/security.yml), not through Dependabot.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Base image in the Dockerfile. debian:trixie-slim is a moving tag, so Dependabot only proposes
+  # something when Debian moves to a new release tag or when the FROM line is pinned by digest.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
