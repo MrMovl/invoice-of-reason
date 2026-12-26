@@ -33,7 +33,10 @@ if [ "$PLATFORM" != "$LOCAL_PLATFORM" ]; then
 fi
 
 echo ">> Running tests inside a $PLATFORM image"
-docker build --platform "$PLATFORM" --target test -t "${APP_IMAGE%:*}:test" .
+# --pull --no-cache: fetch the current base image and rerun apt-get, so Debian security fixes
+# reach the image. --pull alone keeps the cached apt-get layer while the base digest is unchanged.
+# The runtime build below reuses the layers built fresh here.
+docker build --pull --no-cache --platform "$PLATFORM" --target test -t "${APP_IMAGE%:*}:test" .
 
 echo ">> Building $APP_IMAGE for $PLATFORM"
 docker build --platform "$PLATFORM" --target runtime --build-arg APP_VERSION="$APP_VERSION" -t "$APP_IMAGE" .

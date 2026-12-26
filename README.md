@@ -219,9 +219,8 @@ GitHub Actions only check; they never build for or deploy to the server.
 
 Most listed CVEs are open in Debian itself and need no action. When Debian publishes a fix, the
 running container keeps the old package until the image is rebuilt and deployed again. `deploy.sh`
-uses the local Docker build cache, so a cached `apt-get install` layer keeps the old packages:
-refresh it first (`docker pull debian:trixie-slim` and `docker builder prune`, or build once with
-`--pull --no-cache`), then deploy and rerun the Security workflow to confirm.
+builds with `--pull --no-cache`, so every deploy picks up the current Debian packages. After a
+deploy for a fix, rerun the Security workflow to confirm.
 
 ## License
 
