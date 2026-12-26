@@ -211,6 +211,27 @@ From the client:
 ssh -i ~/.ssh/report_key invoices-report@SERVER > report.json
 ```
 
+### CI and security checks
+
+GitHub Actions only check; they never build for or deploy to the server.
+
+- **CI** (`.github/workflows/ci.yml`): every pull request and push to `main` runs
+  `docker build --target test .`, the test suite against the Debian packages of the runtime image.
+- **CodeQL** (`.github/workflows/codeql.yml`): static analysis of the Python code on pull requests,
+  on `main` and weekly. Findings appear under the repository's Security tab.
+- **Security** (`.github/workflows/security.yml`): weekly (or by hand via "Run workflow") it builds
+  the runtime image fresh (`--pull --no-cache`) and runs `scripts/debsecan-check.sh`, which lists
+  known CVEs in the image's Debian packages in the job summary. The job fails when a CVE has high
+  urgency or when Debian already ships a fix that the fresh image lacks. Run it locally with
+  `docker build --pull --no-cache --target runtime -t invoices-runtime:scan . && scripts/debsecan-check.sh invoices-runtime:scan`.
+- **Dependabot** (`.github/dependabot.yml`): weekly PRs for the pinned GitHub Actions and the
+  Docker base image. No pip updates: the Python packages come from Debian, not PyPI.
+
+Most listed CVEs are open in Debian itself and need no action. When Debian publishes a fix, the
+running container keeps the old package until the image is rebuilt and deployed again. `deploy.sh`
+builds with `--pull --no-cache`, so every deploy picks up the current Debian packages. After a
+deploy for a fix, rerun the Security workflow to confirm.
+
 ## License
 
 Code: MIT. Fonts in `src/invoices/fonts` (PDF) and `src/invoices/static/fonts` (web UI): SIL Open Font

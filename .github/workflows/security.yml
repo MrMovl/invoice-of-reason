@@ -1,0 +1,30 @@
+name: Security
+
+# Weekly CVE check of the production image's Debian packages. CI never deploys: a fix shown
+# here reaches production only when the image is rebuilt and deployed with deploy.sh.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  debsecan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Fresh base image and fresh apt index, the same as a new deploy would get.
+      - name: Build runtime image
+        run: docker build --pull --no-cache --target runtime -t invoices-runtime:scan .
+      - name: Scan with debsecan
+        run: scripts/debsecan-check.sh invoices-runtime:scan
