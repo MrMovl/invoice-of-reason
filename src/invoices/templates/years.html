@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Jahre{% endblock %}
+{% block content %}
+<h1>Jahre</h1>
+
+<p class="lede">Nach der Abgabe der Einnahmen-Überschuss-Rechnung wird das Jahr abgeschlossen. Danach lassen sich die Buchungen, die in seine Zahlen eingehen, nicht mehr versehentlich ändern: Zahlungen mit Datum in diesem Jahr, Buchungsdaten der dort zählenden Belege, neue Rechnungen, Belege und externe Umsätze mit Datum in diesem Jahr. Notizen bleiben änderbar. Korrekturen werden im laufenden Jahr gebucht, zum Beispiel eine Stornorechnung mit heutigem Datum oder die späte Zahlung einer alten Rechnung. Nur wenn das abgeschlossene Jahr selbst falsch ist, wird es mit Begründung wieder geöffnet; das bleibt im Protokoll sichtbar.</p>
+
+<div class="table-wrap card">
+<table>
+  <thead><tr><th>Jahr</th><th>Stand</th><th class="num">Einnahmen</th><th class="num">Ausgaben</th><th class="num">Überschuss vor AfA</th><th><span class="sr-only">Aktion</span></th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td><a href="{{ url_for('web.invoice_list', year=r.year) }}"><strong>{{ r.year }}</strong></a></td>
+      <td>
+        {% if r.state and r.state.action == 'lock' %}
+          <span class="badge badge-locked">Abgeschlossen</span>
+          <small>{{ r.state.at|local_date }}{% if r.state.filed_on %}, EÜR abgegeben am {{ r.state.filed_on|de_date }}{% endif %}</small>
+        {% elif r.state %}
+          <span class="badge badge-late">Wieder geöffnet</span> <small>{{ r.state.at|local_date }}</small>
+        {% else %}
+          <span class="badge badge-open">Offen</span>
+        {% endif %}
+      </td>
+      <td class="num">{{ (r.cash.income - r.cash.refunds)|eur }}</td>
+      <td class="num">{{ r.cash.expenses|eur }}</td>
+      <td class="num {{ 'negative' if r.cash.surplus_before_afa < 0 }}">{{ r.cash.surplus_before_afa|eur }}</td>
+      <td>
+        {% if r.state and r.state.action == 'lock' %}
+        <details>
+          <summary>Wieder öffnen</summary>
+          <form method="post" action="{{ url_for('web.year_unlock') }}" class="form-grid">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="year" value="{{ r.year }}">
+            <label class="span-2">Grund <small>(Pflicht, wird protokolliert)</small>
+              <input name="reason" maxlength="500" required>
+            </label>
+            <div class="actions"><button class="btn" type="submit">Jahr {{ r.year }} wieder öffnen</button></div>
+          </form>
+        </details>
+        {% elif r.past %}
+        <details {{ 'open' if r.state }}>
+          <summary>{{ 'Wieder abschließen' if r.state else 'Abschließen' }}</summary>
+          <form method="post" action="{{ url_for('web.year_lock') }}" class="form-grid">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="year" value="{{ r.year }}">
+            <label>EÜR abgegeben am <small>(optional)</small>
+              <input name="filed_on" type="date" max="{{ today }}">
+            </label>
+            <label>Grund <small>(Pflicht)</small>
+              <input name="reason" maxlength="500" required placeholder="{{ 'Korrektur erledigt' if r.state else 'EÜR ' ~ r.year ~ ' abgegeben' }}">
+            </label>
+            <div class="actions"><button class="btn btn-primary" type="submit">Jahr {{ r.year }} abschließen</button></div>
+          </form>
+        </details>
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="hint">Einnahmen abzüglich Erstattungen und Ausgaben nach Zahlungsdatum, wie in der Übersicht im Archiv. Das laufende Jahr kann erst nach seinem Ende abgeschlossen werden.</p>
+
+{% if history %}
+<section class="cash" aria-labelledby="lock-log">
+  <h2 id="lock-log">Protokoll</h2>
+  <div class="table-wrap card">
+  <table>
+    <thead><tr><th>Zeitpunkt</th><th>Jahr</th><th>Schritt</th><th>EÜR abgegeben</th><th>Grund</th></tr></thead>
+    <tbody>
+    {% for h in history %}
+      <tr>
+        <td><time>{{ h.at|local_date }}</time></td>
+        <td>{{ h.year }}</td>
+        <td>{{ 'Abgeschlossen' if h.action == 'lock' else 'Wieder geöffnet' }}</td>
+        <td>{{ h.filed_on|de_date }}</td>
+        <td>{{ h.reason }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

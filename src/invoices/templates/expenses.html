@@ -44,6 +44,10 @@
   <p class="hint">Betrag, Datum, Rechnungsnummer und Lieferant werden aus E-Rechnungen (XRechnung, ZUGFeRD/Factur-X) und PDFs mit Text automatisch gelesen. Fotos und Scans bitte von Hand ergänzen. Belege werden unveränderbar archiviert.</p>
 </form>
 
+{% if year_lock %}
+<p class="flash flash-ok" role="status">Das Jahr {{ year }} ist abgeschlossen{% if year_lock.filed_on %} (EÜR abgegeben am {{ year_lock.filed_on|de_date }}){% endif %}. Buchungsdaten der Belege, die in {{ year }} zählen, sind gesperrt; Notizen bleiben änderbar.</p>
+{% endif %}
+
 {% for message in own_invoices %}
 <p class="flash flash-error" role="alert">{{ message }}</p>
 {% endfor %}

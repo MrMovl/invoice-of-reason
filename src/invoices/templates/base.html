@@ -27,6 +27,7 @@
       <a href="{{ url_for('web.quote_list') }}" {% if request.endpoint in ('web.quote_list', 'web.quote_detail', 'web.quote_new', 'web.quote_create') %}aria-current="page"{% endif %}>Angebote</a>
       <a href="{{ url_for('web.expense_list') }}" {% if request.endpoint in ('web.expense_list', 'web.expense_detail') %}aria-current="page"{% endif %}>Ausgaben</a>
       <a href="{{ url_for('web.external_receipts') }}" {% if request.endpoint == 'web.external_receipts' %}aria-current="page"{% endif %}>Extern</a>
+      <a href="{{ url_for('web.year_list') }}" {% if request.endpoint == 'web.year_list' %}aria-current="page"{% endif %}>Jahre</a>
       <a href="{{ url_for('web.backup_list') }}" {% if request.endpoint == 'web.backup_list' %}aria-current="page"{% endif %}>Backups</a>
     </nav>
     <div class="topbar-actions">
@@ -47,6 +48,9 @@
         <p class="flash flash-{{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</p>
       {% endfor %}
     {% endwith %}
+    {% for r in reopened_years %}
+      <p class="flash flash-error" role="status">Das Jahr {{ r.year }} wurde nach dem Abschluss am {{ r.at|local_date }} wieder geöffnet. Grund: „{{ r.reason }}“. Buchungen dieses Jahres sind änderbar, bis es <a href="{{ url_for('web.year_list') }}">wieder abgeschlossen</a> wird.</p>
+    {% endfor %}
     {% block content %}{% endblock %}
   </main>
   <footer class="site-footer">

@@ -129,6 +129,9 @@ docker compose logs -f app
 docker compose exec app invoices verify         # check all archived invoices and expense documents
 docker compose run --rm app invoices backup     # extra backup now
 docker compose run --rm app invoices restore-test /backups/<file>   # restore into a temp dir, verify, log it
+docker compose exec app invoices lock-year 2025 --reason "EÜR 2025 abgegeben" --filed-on 2026-05-20
+docker compose exec app invoices unlock-year 2025 --reason "..."   # only to correct a filed year; flagged until relocked
+docker compose exec app invoices years           # locked and reopened years
 ```
 
 The off-site copy runs outside Docker: `scripts/offsite-backup.sh` pushes the backup tarballs to a
@@ -158,7 +161,8 @@ Tax audit data export (GoBD Z3): see [docs/EXPORT.md](docs/EXPORT.md).
 current one) as JSON: invoices and cancellation documents (number, date, customer, title, amount,
 status, payment date, cancellation link), income, refunds and expenses per month by payment date
 with the surplus before AfA, the § 19 UStG figures (received, open, recorded outside the tool,
-applicable limit, headroom) and the share of the largest customer. It opens the database with
+applicable limit, headroom), the share of the largest customer and whether the year is open, locked
+or reopened after a lock (with the filing date, without the reason). It opens the database with
 SQLite `mode=ro`: no writes, no migrations, no log entries. It never prints sender data, settings,
 paths, hosts or versions; any failure is one generic line on stderr and a non-zero exit code.
 

@@ -98,6 +98,9 @@ def import_invoice(conn, archive_dir, pdf: bytes, inp: ImportInput, retention_ye
         raise ArchiveError("Datei zu groß (max. 20 MB).")
     if not pdf.startswith(b"%PDF-"):
         raise ArchiveError("Die Datei ist keine PDF.")
+    from . import yearlock
+
+    yearlock.check_new_invoice(conn, inp.issue_date)
     number = archive.validate_number(conn, inp.number)
     sha = archive.sha256_bytes(pdf)
     if conn.execute("SELECT 1 FROM invoices WHERE pdf_sha256 = ?", (sha,)).fetchone():

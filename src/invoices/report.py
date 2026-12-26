@@ -11,6 +11,8 @@ Definitions follow the web overview so both show the same numbers:
   receipt of an invoice, also of one cancelled later; refunds are paid cancellation documents;
   expenses are paid, not voided, without assets. Surplus before AfA = income - refunds - expenses.
 - The § 19 UStG figures come from turnover.status for the same year.
+- Year lock (docs/GOBD.md item 12): open, locked or reopened (unlocked after a lock), with the
+  filing date of the last lock; the reasons stay in the tool.
 - Largest customer: receipts of the year per customer name, net of refunds paid in that year,
   as a share of all receipts of the year from invoices (receipts recorded outside the tool have
   no customer and are left out).
@@ -24,7 +26,7 @@ import tempfile
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from . import expenses, turnover
+from . import expenses, turnover, yearlock
 from .archive import CANCELLATION
 
 
@@ -129,6 +131,13 @@ def _largest_customer(conn: sqlite3.Connection, year: str) -> dict | None:
             "share_percent": round(cents * 100 / total, 1)}
 
 
+def _year_lock(conn: sqlite3.Connection, year: str) -> dict:
+    state = yearlock.latest(conn).get(year)
+    last = yearlock.last_lock(conn, year) if state is not None else None
+    return {"state": "open" if state is None else ("locked" if state["action"] == "lock" else "reopened"),
+            "filed_on": last["filed_on"] if last is not None else None}
+
+
 def build(conn: sqlite3.Connection, year: int | None = None, founding_year: int | None = None) -> dict:
     year = year or date.today().year
     y = f"{year:04d}"
@@ -140,6 +149,7 @@ def build(conn: sqlite3.Connection, year: int | None = None, founding_year: int 
         "cash": _cash(conn, y),
         "small_business": _small_business(conn, year, founding_year),
         "largest_customer": _largest_customer(conn, y),
+        "year_lock": _year_lock(conn, y),
     }
 
 

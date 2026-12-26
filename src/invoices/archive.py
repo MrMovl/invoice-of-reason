@@ -436,6 +436,9 @@ def issue_invoice(
     """Render, archive and record a new invoice. Returns the invoice id."""
     from . import turnover
 
+    from . import yearlock
+
+    yearlock.check_new_invoice(conn, inp.issue_date)
     number = validate_number(conn, inp.number)
     details = []
     problem = number_problem(conn, number, inp.issue_date)
@@ -619,6 +622,10 @@ def set_status(conn: sqlite3.Connection, invoice_id: int, status: str,
                 if other:
                     raise ArchiveError(f"Aus demselben Angebot ist bereits die Rechnung {other['number']} "
                                        "entstanden; diese Rechnung bleibt storniert.")
+        from . import yearlock
+
+        yearlock.check_invoice_payment(conn, row, {"status": status, "paid_date": new_paid,
+                                                   "payment_method": new_method})
         conn.execute("UPDATE invoices SET status = ?, paid_date = ?, payment_method = ?, updated_at = ? "
                      "WHERE id = ?", (status, new_paid, new_method, db.now_iso(), invoice_id))
         label = "Erstattung" if row["kind"] == CANCELLATION else "Status"
@@ -720,6 +727,11 @@ def cancel_invoice(
     original_date = date.fromisoformat(orig["issue_date"])
     if issue_date < original_date:
         raise ArchiveError("Die Stornorechnung kann nicht vor der Rechnung datiert sein.")
+    from . import yearlock
+
+    # A locked original may be cancelled: its receipt stays in its year, the Stornorechnung and any
+    # refund belong to the open year it is dated in (yearlock.py).
+    yearlock.check_new_invoice(conn, issue_date, "Stornorechnung")
 
     refund = orig["status"] == "paid"
     number = next_number(conn, issue_date.year)
