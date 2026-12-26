@@ -171,10 +171,13 @@ def lost_receipt_findings(conn: sqlite3.Connection) -> list[str]:
     return messages
 
 
-def number_findings(conn: sqlite3.Connection) -> list[str]:
-    """number_gaps as German messages, consecutive missing numbers joined into ranges."""
+def number_findings(conn: sqlite3.Connection, years: tuple[str, ...] = ()) -> list[str]:
+    """number_gaps as German messages, consecutive missing numbers joined into ranges; only for
+    `years` when given (an auditor limited to them)."""
     messages = []
     for y, result in number_gaps(conn).items():
+        if years and y not in years:
+            continue
         ranges: list[list[str]] = []
         previous = None
         for number in result["missing"]:

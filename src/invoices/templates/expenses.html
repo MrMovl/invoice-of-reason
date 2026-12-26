@@ -5,7 +5,7 @@
   <h1>Ausgaben</h1>
   <form method="get" class="filters">
     <select name="year" aria-label="Jahr">
-      <option value="">Alle Jahre</option>
+      {% if not audit_years %}<option value="">Alle Jahre</option>{% endif %}
       {% for y in years %}<option value="{{ y }}" {{ 'selected' if y == year }}>{{ y }}</option>{% endfor %}
     </select>
     <select name="status" aria-label="Status">
@@ -35,6 +35,7 @@
   </form>
 </div>
 
+{% if not auditor %}
 <form method="post" action="{{ url_for('web.expense_upload') }}" enctype="multipart/form-data" class="card upload">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <label>Belege hochladen <small>(PDF, JPEG, PNG oder E-Rechnung als XML, mehrere möglich)</small>
@@ -43,6 +44,7 @@
   <button class="btn btn-primary" type="submit">Hochladen</button>
   <p class="hint">Betrag, Datum, Rechnungsnummer und Lieferant werden aus E-Rechnungen (XRechnung, ZUGFeRD/Factur-X) und PDFs mit Text automatisch gelesen. Fotos und Scans bitte von Hand ergänzen. Belege werden unveränderbar archiviert.</p>
 </form>
+{% endif %}
 
 {% if year_lock %}
 <p class="flash flash-ok" role="status">Das Jahr {{ year }} ist abgeschlossen{% if year_lock.filed_on %} (EÜR abgegeben am {{ year_lock.filed_on|de_date }}){% endif %}. Buchungsdaten der Belege, die in {{ year }} zählen, sind gesperrt; Notizen bleiben änderbar.</p>

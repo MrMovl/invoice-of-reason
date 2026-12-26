@@ -1,4 +1,5 @@
-"""Single-user login with CSRF protection and a simple login throttle."""
+"""Login with CSRF protection and a simple login throttle. One owner account (configured in the
+environment) and any number of read-only auditor accounts (auditors.py, stored in the database)."""
 
 from __future__ import annotations
 
@@ -12,6 +13,8 @@ from functools import wraps
 from flask import abort, current_app, redirect, request, session, url_for
 from itsdangerous import BadSignature
 from werkzeug.security import check_password_hash
+
+from . import auditors
 
 MAX_FAILURES = 5
 MAX_TRACKED_CLIENTS = 10_000
@@ -73,23 +76,67 @@ def log_failed_login(ip: str) -> None:
     print(f"login failed ip={ip}", flush=True)
 
 
+def _db():
+    from .web import get_db  # the request's connection; web imports this module
+
+    return get_db()
+
+
+def _is_owner(username: str) -> bool:
+    return hmac.compare_digest(username.encode(), current_app.config["AUTH_USERNAME"].encode())
+
+
 def check_credentials(username: str, password: str) -> bool:
-    expected_user = current_app.config["AUTH_USERNAME"]
-    password_hash = current_app.config["AUTH_PASSWORD_HASH"]
-    user_ok = hmac.compare_digest(username.encode(), expected_user.encode())
+    """True for the owner's or an auditor's name with its password, in any state of the auditor
+    account; whether that account may still log in is checked separately (auditor_problem)."""
+    if _is_owner(username):
+        password_hash = current_app.config["AUTH_PASSWORD_HASH"]
+    else:
+        account = auditors.find(_db(), username)
+        password_hash = account.password_hash if account else None
     try:
-        password_ok = check_password_hash(password_hash if user_ok else _DUMMY_HASH, password)
+        # A throwaway hash for an unknown name, so it costs as much time as a wrong password.
+        password_ok = check_password_hash(password_hash or _DUMMY_HASH, password)
     except ValueError:
         password_ok = False
-    return user_ok and password_ok
+    return password_hash is not None and password_ok
 
 
 def account_role(username: str) -> str | None:
-    """The role of a known account, None for any other name. There is one account, the owner. A
-    read-only auditor login (GOBD.md item 11, Z1) adds its own name here with the role 'auditor';
-    the login log records account and role as they come from here."""
-    expected = current_app.config["AUTH_USERNAME"]
-    return "owner" if hmac.compare_digest(username.encode(), expected.encode()) else None
+    """The role of a known account, None for any other name: 'owner' for the account configured in
+    the environment, 'auditor' for an auditor account in any state (GOBD.md item 11, Z1). The login
+    log records account and role as they come from here."""
+    if _is_owner(username):
+        return "owner"
+    return "auditor" if auditors.find(_db(), username) else None
+
+
+def auditor_problem(username: str) -> str | None:
+    """Why an auditor account may not log in or keep its session (revoked or expired), None while it
+    is active. Writes a due expiry event first, so the end is in the account history."""
+    conn = _db()
+    auditors.expire_due(conn)
+    account = auditors.find(conn, username)
+    if account is None:
+        return "Prüferzugang unbekannt"
+    if not account.active:
+        return f"Prüferzugang {auditors.STATE_LABELS[account.state]}"
+    return None
+
+
+def session_role() -> str | None:
+    """Role of the logged-in session: 'owner' only for the owner's own name, 'auditor' for a session
+    an auditor login created; None for anything else (no session, or one this version did not
+    create). Sessions from before roles were stored count as the owner's when the name matches."""
+    user = session.get("user")
+    if not isinstance(user, str) or not user:
+        return None
+    role = session.get("role")
+    if role == "auditor":
+        return "auditor"
+    if role in (None, "owner") and _is_owner(user):
+        return "owner"
+    return None
 
 
 def log_event(event: str, account: str = "", role: str = "", detail: str = "") -> None:

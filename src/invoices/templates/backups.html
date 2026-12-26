@@ -93,4 +93,7 @@
 
 <h2>Anmeldeprotokoll</h2>
 <p class="lede">Anmeldungen, Fehlversuche und Abmeldungen stehen im <a href="{{ url_for('web.login_log') }}">Anmeldeprotokoll</a>.</p>
+
+<h2>Prüferzugang</h2>
+<p class="lede">Für eine Außenprüfung kann der Prüfer einen eigenen, nur lesenden Zugang mit Ablaufdatum bekommen, auf Wunsch beschränkt auf die geprüften Jahre: <a href="{{ url_for('web.auditor_list') }}">Prüferzugänge verwalten</a>.</p>
 {% endblock %}

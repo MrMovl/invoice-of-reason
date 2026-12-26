@@ -7,7 +7,7 @@ from datetime import timedelta
 
 from flask import Flask, g
 
-from . import db, loginlog, system
+from . import auditors, db, loginlog, system
 from .config import load_settings
 
 
@@ -42,6 +42,7 @@ def create_app(overrides: dict | None = None) -> Flask:
     conn = db.connect(settings.db_path)
     db.init_db(conn)
     system.record_runtime(conn, settings)
+    auditors.expire_due(conn)  # an expiry while the app was down is logged now
     conn.close()
     settings.archive_dir.mkdir(parents=True, exist_ok=True)
     settings.expenses_dir.mkdir(parents=True, exist_ok=True)

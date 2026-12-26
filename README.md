@@ -135,6 +135,9 @@ docker compose run --rm app invoices restore-test /backups/<file>   # restore in
 docker compose exec app invoices lock-year 2025 --reason "EÜR 2025 abgegeben" --filed-on 2026-05-20
 docker compose exec app invoices unlock-year 2025 --reason "..."   # only to correct a filed year; flagged until relocked
 docker compose exec app invoices years           # locked and reopened years
+docker compose exec app invoices auditor-create pruefer-2026 --until 2027-02-28 --years 2024,2025  # read-only Prüfer login, password shown once
+docker compose exec app invoices auditor-revoke pruefer-2026 --reason "Prüfung beendet"
+docker compose exec app invoices auditors        # auditor accounts and their state
 ```
 
 The off-site copy runs outside Docker: `scripts/offsite-backup.sh` pushes the backup tarballs to a

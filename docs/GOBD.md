@@ -26,7 +26,7 @@ Numbers are stable; they are referenced from PRs, code comments and the question
 | 8 | Completeness and timeliness checks | done: number gaps, 10-day review, category, payment method |
 | 9 | Cancellation document | done: Stornorechnung, see [CANCELLATION.md](CANCELLATION.md) |
 | 10 | Hash chain, trigger check | done: all logs chained, record states sealed, triggers restored and logged |
-| 11 | Read-only auditor login (Z1) | **open, optional:** the Z3 export usually suffices at this size |
+| 11 | Read-only auditor login (Z1) | done: accounts created by the owner (CLI `auditor-create`, page "Prüferzugänge") with a required last valid day at most 90 days ahead, a generated password shown once and stored as a scrypt hash, optional audited years; revocable any time; created, revoked and expired in `auditor_events` (migration 14, append-only, hash chain, `state_hash` over the account); one central role check, deny by default, allowlist of read-only GET endpoints tested against the whole URL map; records outside the audited years answer 404, lists stay within one audited year; banner on every page; login log records account and role; a revoked or expired account loses its session on the next request; Z3 export only as download of existing yearly exports of the audited years; not in the Z3 export itself; **open:** questions 25 and 26 |
 | 12 | Lock a year after the EÜR is filed | done: `locked_years` (append-only, hash chain), lock (refused while unreviewed uploads count in the year) and unlock with a reason on the "Jahre" page and the CLI, both in the system log; a locked year refuses changes to its figures in Python and in triggers, corrections in an open year stay possible; a reopened year is flagged on every page; state in the overviews, the report and the Z3 export |
 | 13 | Map categories to Anlage-EÜR lines (Rz. 97) | done: lines and texts per form year as data (`euer_zeilen.toml`, forms 2025 and 2026 checked against the BMF forms, sources cited; no form for 2024 and earlier, shown as missing instead of borrowed), categories to lines with a marked fallback, page "Anlage EÜR" per year with drill-down, reconciled to the cent with the overview, in the Z3 export (`euer_zeilen`, `euer_belege`); no migration, the mapping version is in the docs and on page and export; **open:** questions 16–23 below |
 | 14 | Persistent login log | done: `login_events` (migration 13, append-only, hash chain, in trigger check, backup manifest and restore test): login, failure, refused attempt during the lockout, logout, rejected or expired session, with UTC time, account and role (seam for #11), shortened IP (/24, /48), truncated user agent; never a password or an unknown username; repeated failures collapsed into summary rows with a count, capped per hour; a failing write never blocks a login; page "Anmeldeprotokoll" with filters and a hint after 10 failures; not in the Z3 export, decided below; **open:** question 24 |
@@ -59,7 +59,7 @@ Numbers are stable; they are referenced from PRs, code comments and the question
    (Rz. 134), and a restore test belongs in the control log once a year.
 3. **Test import of the export (#4).** `index.xml` is validated against the official DTD in the
    tests, but the ZIP has never been imported into the tax office's audit software (IDEA).
-4. **Optional items #11, #15** as listed in the table.
+4. **Optional item #15** as listed in the table.
 5. **Questions for the Steuerberater** below.
 
 ## How the requirements are met
@@ -76,7 +76,7 @@ Short map from the GoBD to the implementation; details in the Verfahrensdokument
 | Datensicherheit | 103–106 | access control, daily verified backup, restore test, off-site copy to a Storage Box (setup still to be verified) |
 | Aufbewahrung, Formate | 113–144 | received format kept unchanged, e-invoices whole, minimum retention per record, nothing deleted |
 | Verfahrensdokumentation | 151–155 | parts 1–5 public, part 6 private |
-| Datenzugriff Z1–Z3 | 158–178 | screen access, filtered analyses, ZIP export with `index.xml` and DTD |
+| Datenzugriff Z1–Z3 | 158–178 | read-only auditor login (Z1), filtered analyses, ZIP export with `index.xml` and DTD |
 
 ## Retention
 
@@ -127,6 +127,7 @@ first pass, for the git history:
 | 12 | Lock a year after the EÜR is filed | `feat/year-lock` |
 | 13 | Anlage-EÜR lines | `feat/euer-lines` |
 | 14 | Persistent login log | `feat/login-log` |
+| 11 | Read-only auditor login (Z1) | `feat/auditor-login` |
 
 ## Questions for the Steuerberater
 
@@ -278,6 +279,20 @@ questions are kept privately outside this repository.
     example by a short note with a link to a privacy notice on the login page? (d) Do the GoBD
     expect the login log itself to be kept, or only the description of the access control in the
     Verfahrensdokumentation? (#14)
+25. **Z1 for data from before the program.** Invoices issued before the program existed are
+    imported as PDFs with their data (`import-invoice`), so they are in Z1 like the others. Records
+    kept elsewhere before the program (earlier invoices not imported, expenses, the records of
+    activities outside the tool, Teil 6) are not. Does the unmittelbare Datenzugriff (Rz. 165) have
+    to cover those years through this program too, or is it enough to give access to them in the
+    system where they are kept, or on paper where they were kept on paper? (#11)
+26. **Scope of an auditor limited to audited years.** The tool counts a record into an audited
+    year when one of its own dates falls into it: an invoice by its date or its payment date, an
+    expense by booking or document date, a quote by its date or as the quote of an invoice in
+    scope. The control log is shown whole (no business transactions), and links to a related record
+    of another year (for example a Stornorechnung issued the following year) show its number but
+    not its page. Is that the right boundary for "the period under audit", or should the
+    Stornorechnung of an audited invoice, or the following year's 10-day payments (§ 11 Abs. 2
+    Satz 2 EStG), be visible too? (#11)
 
 ### Decided
 
@@ -286,6 +301,16 @@ questions are kept privately outside this repository.
   of Rz. 158 ff., and it holds personal data of strangers. It is part of the database, so it is in
   every backup and checked with it, and an auditor can be shown the page. Only shortened IP
   networks are stored, so that "nothing deleted" does not mean keeping full addresses for years.
+- **Z3 export for the auditor: download only** (#11). Creating an export writes a ZIP into the
+  backup folder and a control log entry, so the auditor cannot create one. The auditor can download
+  the exports the owner created, on the page "Kontrollprotokoll"; an auditor limited to audited
+  years sees only the yearly exports of those years, not the export of all years. The owner creates
+  them on the Backups page or with `invoices export --year`.
+- **Auditor accounts are not in the Z3 export** (#11). Like the login log, they document access to
+  the program, not business transactions, and they hold password hashes. They are in every backup.
+- **Auditor accounts end once** (#11). A revoked or expired account cannot be extended or reopened;
+  a longer audit gets a new account with its own name, so every login in the log points to one
+  period of access. At most 90 days per account keeps a forgotten account from staying open.
 - **The Anlage-EÜR mapping is not stored per locked year** (#13). The lines are computed from the
   bookings and `euer_zeilen.toml`, whose version is shown on the page and in the export; the
   program version in operation is logged in `system_events`, so the mapping that applied at any
@@ -325,3 +350,4 @@ questions are kept privately outside this repository.
 7. Year lock after the EÜR is filed (#12).
 8. Anlage-EÜR lines per form year, reconciliation and export (#13).
 9. Persistent login log (#14).
+10. Read-only auditor login, Z1 (#11).

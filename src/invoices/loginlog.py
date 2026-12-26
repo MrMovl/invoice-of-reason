@@ -44,6 +44,7 @@ EVENT_LABELS = {
     "logout": "Abmeldung",
     "session_expired": "Sitzung abgelaufen",
     "session_rejected": "Sitzung ungültig",
+    "session_ended": "Sitzung beendet (Zugang widerrufen oder abgelaufen)",
 }
 COLLAPSED = ("login_failed", "login_locked", "session_expired", "session_rejected")
 FAILURES = ("login_failed", "login_locked")
