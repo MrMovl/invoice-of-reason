@@ -1,8 +1,9 @@
 # Issuing e-invoices (spike for docs/GOBD.md #15)
 
-Status: **spike**, nothing is wired into the app yet. Prototype code is in `scripts/spike/`:
-`cii.py` builds the XML, `pdfa.py` builds the hybrid PDF in two ways, and `validate.sh` fetches the
-validators, checks their SHA-256 and runs them. As of 2027-01-01.
+Status: **build step 1 of 3 done** (XML builder and data, see "Build steps"); issuing is still
+switched off (`einvoice_out.ISSUING_ENABLED`) until step 2 archives the hybrid PDF. The spike's
+prototype code (`cii.py`, `pdfa.py`, `validate.sh`) is on the branch `spike/einvoice-issue`
+(commit 9da7011), not in main. As of 2027-01-01.
 
 ## Recommendation
 
@@ -183,12 +184,29 @@ a newer KoSIT configuration or Mustang release exists.
 
 Weights sum to 100. The turn counts are rough estimates for one agent each.
 
-1. **XML builder and data (40, about 120 turns).** Move `cii.py` into `src/invoices/einvoice_out.py`
-   (stdlib only). Add `Sender` fields `country`, `phone`, `vat_id` with defaults, and the form
-   fields (opt-in checkbox, buyer country, and buyer reference and e-mail under XRechnung), stored
-   in `payload_json`. Add the `einvoice` column migration and trigger, structured service dates,
-   and a "XML herunterladen" link for XRechnung buyers. Unit tests with golden XML; validation
-   tests are step 3.
+1. **XML builder and data (40, about 120 turns). Done.** `src/invoices/einvoice_out.py` (stdlib
+   only) builds the CII from an invoice, the sender and `Options`, and rebuilds it byte for byte
+   from a record's `payload_json` (`from_payload`). `Sender` has `country` (default DE), `phone` and
+   `vat_id`, optional and checked when `sender.toml` is loaded. The form has the opt-in checkbox,
+   the buyer country and, under "XRechnung", buyer reference and e-mail; with a buyer reference the
+   profile is XRechnung, which then also needs the buyer e-mail and the sender phone. A reference
+   shaped like a Leitweg-ID (`digits-alnum-2 digits`) must have correct check digits (ISO 7064
+   MOD 97-10); the spike's sample `04011000-12345-34` does not, `04011000-12345-03` does. A buyer
+   address needs a postcode. The options, including the service period as dates and the BT-120
+   text, are stored in `payload_json["einvoice"]`; migration 15 adds `invoices.einvoice` ('',
+   `en16931`, `xrechnung`) and recreates `invoices_immutable` with it. A Stornorechnung of an
+   e-invoice takes over its profile and buyer data (type 384 with BG-3, and `refund`). Golden XML
+   in `tests/fixtures/einvoice_out/`; regenerate with `INVOICES_UPDATE_GOLDEN=1`.
+   **Switched off** (`ISSUING_ENABLED = False`, the form section is hidden and the server refuses
+   the checkbox): the `einvoice` column is immutable, so no row may claim an e-invoice before its
+   XML is archived. Step 2 switches it on. **No "XML herunterladen" yet:** an XML rebuilt on
+   request is not an archived document; for an XRechnung buyer the XML is the invoice, so the
+   download comes with archiving in step 2.
+   Validated locally (KoSIT 1.6.3 with configuration 2026-08-31, Mustang 2.27.0): the three golden
+   files, an XRechnung with a service period, an invoice and a Stornorechnung to AT with USt-IdNr.
+   KoSIT accepts both XRechnung files; Mustang finds all valid, with the known warning
+   PEPPOL-EN16931-R008 (empty `ApplicableHeaderTradeDelivery`) on EN 16931 files with a service
+   period or without a date.
 2. **Hybrid PDF and Storno (35, about 100 turns).** Add python3-pikepdf to the Dockerfile and
    pyproject, vendor `sRGB.icc`, add `attach_pikepdf` in `pdf.py` and use it in
    `archive.create_invoice` when opted in. A Stornorechnung of an e-invoice becomes an e-invoice

@@ -43,6 +43,10 @@
       <dt>Leistungsdatum</dt><dd>{{ inv.service_date }}</dd>
       <dt>Fällig</dt><dd>{{ inv.due_date|de_date or '–' }}</dd>
       <dt>Kunde</dt><dd>{{ inv.customer_name }}{% if inv.customer_street %}<br>{{ inv.customer_street }}{% endif %}{% if inv.customer_city %}<br>{{ inv.customer_city }}{% endif %}</dd>
+      {% if inv.einvoice %}<dt>E-Rechnung</dt><dd>{{ einvoice_profiles.get(inv.einvoice, inv.einvoice) }}
+        {%- if einvoice.buyer_country and einvoice.buyer_country != 'DE' %}, Land {{ einvoice.buyer_country }}{% endif %}
+        {%- if einvoice.buyer_reference %}<br>Leitweg-ID / Käuferreferenz: {{ einvoice.buyer_reference }}{% endif %}
+        {%- if einvoice.buyer_email %}<br>E-Mail: {{ einvoice.buyer_email }}{% endif %}</dd>{% endif %}
       {% if items|length > 1 %}
       <dt>Leistungen</dt>
       <dd>

@@ -618,6 +618,28 @@ MIGRATIONS: list[tuple[str, str | Callable[[sqlite3.Connection], None]]] = [
         END;
         """,
     ),
+    (
+        "invoices: mark e-invoices",
+        # docs/EINVOICE-ISSUE.md. Which documents carry an e-invoice XML and of which profile: ''
+        # for none (every existing row), 'en16931' for ZUGFeRD / Factur-X, 'xrechnung'. The canonical
+        # form omits '', so existing record hashes and state_hash stay valid. Set once on insert,
+        # together with the e-invoice data in payload_json: an identity field, so the immutability
+        # trigger is recreated with it (it keeps its name for the trigger check).
+        """
+        ALTER TABLE invoices ADD COLUMN einvoice TEXT NOT NULL DEFAULT ''
+            CHECK (einvoice IN ('', 'en16931', 'xrechnung'));
+        DROP TRIGGER invoices_immutable;
+        CREATE TRIGGER invoices_immutable
+        BEFORE UPDATE OF number, issue_date, service_date, due_date, customer_name,
+            customer_street, customer_city, title, description, amount_cents, source,
+            pdf_path, pdf_sha256, pdf_size, payload_json, retain_until, created_at,
+            kind, cancels_invoice_id, from_quote_id, einvoice
+        ON invoices
+        BEGIN
+            SELECT RAISE(ABORT, 'archived invoice fields are immutable');
+        END;
+        """,
+    ),
 ]
 
 

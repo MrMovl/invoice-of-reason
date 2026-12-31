@@ -17,7 +17,7 @@ from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from . import db
+from . import db, einvoice_out
 from .pdf import (
     SMALL_BUSINESS_NOTE,
     InvoiceData,
@@ -251,6 +251,7 @@ class InvoiceInput:
     number_reason: str = ""  # why a number outside the running sequence is used on purpose
     limit_reason: str = ""  # why a § 19 invoice is issued although the turnover limit check objects
     from_quote_id: int | None = None  # the accepted quote this invoice is created from
+    einvoice: einvoice_out.Options | None = None  # opted in as e-invoice (docs/EINVOICE-ISSUE.md)
 
     @property
     def amount(self) -> Decimal:
@@ -311,6 +312,15 @@ def payload_items(row) -> list[dict]:
             cents = 0
         items.append({**item, "amount_cents": cents})
     return items
+
+
+def payload_einvoice(row) -> dict:
+    """The e-invoice data recorded in payload_json, empty for every other invoice."""
+    try:
+        data = json.loads(row["payload_json"] or "{}").get("einvoice")
+    except (TypeError, ValueError, AttributeError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _clean(value: str | None, label: str, max_len: int, required: bool = True) -> str:
@@ -391,6 +401,11 @@ def parse_invoice_form(form) -> InvoiceInput:
         raise ArchiveError("Zahlungsziel muss eine Zahl sein.") from None
     if not 0 <= payment_days <= 120:
         raise ArchiveError("Zahlungsziel muss zwischen 0 und 120 Tagen liegen.")
+    customer_city = _clean(form.get("customer_city"), "PLZ und Ort", 80)
+    try:
+        einvoice = einvoice_out.parse_form(form, customer_city, service_from, service_to)
+    except einvoice_out.EInvoiceError as e:
+        raise ArchiveError(str(e)) from None
     return InvoiceInput(
         number=(form.get("number") or "").strip(),
         issue_date=issue_date,
@@ -399,11 +414,12 @@ def parse_invoice_form(form) -> InvoiceInput:
         payment_days=payment_days,
         customer_name=_clean(form.get("customer_name"), "Kunde", 80),
         customer_street=_clean(form.get("customer_street"), "Straße", 80),
-        customer_city=_clean(form.get("customer_city"), "PLZ und Ort", 80),
+        customer_city=customer_city,
         items=parse_items(form),
         number_reason=_number_reason(form),
         limit_reason=_limit_reason(form),
         from_quote_id=_from_quote_id(form),
+        einvoice=einvoice,
     )
 
 
@@ -442,6 +458,11 @@ def issue_invoice(
     from . import yearlock
 
     yearlock.check_new_invoice(conn, inp.issue_date)
+    if inp.einvoice is not None:
+        try:
+            einvoice_out.check_sender(sender, inp.einvoice.profile)
+        except einvoice_out.EInvoiceError as e:
+            raise ArchiveError(str(e)) from None
     number = validate_number(conn, inp.number)
     details = []
     problem = number_problem(conn, number, inp.issue_date)
@@ -496,6 +517,8 @@ def issue_invoice(
         # Fixed texts printed on this PDF; they change over time (e.g. the § 19 note in 2026).
         "texts": {"small_business_note": SMALL_BUSINESS_NOTE},
     }
+    if inp.einvoice is not None:
+        payload["einvoice"] = inp.einvoice.to_payload()
     return _record(
         conn,
         archive_dir,
@@ -516,6 +539,7 @@ def issue_invoice(
             "payload_json": json.dumps(payload, ensure_ascii=False, sort_keys=True),
             "retain_until": retain_until(data.issue_date, retention_years).isoformat(),
             **({"from_quote_id": source_quote["id"]} if source_quote else {}),
+            **({"einvoice": inp.einvoice.profile} if inp.einvoice else {}),
         },
         detail=detail,
         before_commit=(lambda invoice_id: db.add_quote_event(
@@ -763,6 +787,15 @@ def cancel_invoice(
                     "amount_cents": orig["amount_cents"]},
         "reason": reason,
     }
+    original_einvoice = json.loads(orig["payload_json"] or "{}").get("einvoice")
+    if original_einvoice and orig["einvoice"]:
+        # The Stornorechnung of an e-invoice is one too, of the same profile and to the same buyer
+        # (docs/EINVOICE-ISSUE.md): type 384 with a reference to the original.
+        payload["einvoice"] = {**original_einvoice, "refund": refund}
+        try:
+            einvoice_out.check_sender(sender, orig["einvoice"])
+        except einvoice_out.EInvoiceError as e:
+            raise ArchiveError(str(e)) from None
 
     def update_original(cancellation_id: int) -> None:
         conn.execute("UPDATE invoices SET status = 'cancelled', updated_at = ? WHERE id = ?",
@@ -789,6 +822,7 @@ def cancel_invoice(
             "retain_until": retain_until(issue_date, retention_years).isoformat(),
             "kind": CANCELLATION,
             "cancels_invoice_id": orig["id"],
+            **({"einvoice": orig["einvoice"]} if "einvoice" in payload else {}),
         },
         detail=f"{info.reference}; Grund: {quote(reason)}",
         before_commit=update_original,

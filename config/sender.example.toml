@@ -13,3 +13,11 @@ tax_number = "12/345/67890"
 iban = "DE02 1203 0000 0000 2020 51"
 bic = "BYLADEM1001"
 account_holder = "Erika Mustermann"
+
+# Optional, only used for e-invoices (ZUGFeRD / XRechnung, docs/EINVOICE-ISSUE.md).
+# country: ISO 3166-1 code of the address above, default "DE".
+# phone: required for XRechnung (public buyers with a Leitweg-ID).
+# vat_id: USt-IdNr, if the BZSt issued one; without it the tax number identifies the seller.
+country = "DE"
+phone = "+49 30 1234567"
+# vat_id = "DE123456789"
