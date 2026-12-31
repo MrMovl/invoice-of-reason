@@ -1,0 +1,199 @@
+# Issuing e-invoices (spike for docs/GOBD.md #15)
+
+Status: **spike**, nothing is wired into the app yet. Prototype code is in `scripts/spike/`:
+`cii.py` builds the XML, `pdfa.py` builds the hybrid PDF in two ways, and `validate.sh` fetches the
+validators, checks their SHA-256 and runs them. As of 2027-01-01.
+
+## Recommendation
+
+**ZUGFeRD / Factur-X hybrid PDF, profile EN 16931, CII syntax**, as an opt-in per invoice. Add the
+**XRechnung** guideline ID only when the buyer asks for it (public buyers with a Leitweg-ID).
+
+- A Kleinunternehmer never has to issue e-invoices, not in 2027 and not in 2028 (§ 34a Satz 4
+  UStDV; BMF FAQ e-Rechnung). Sending one voluntarily needs no consent from the recipient (UStAE
+  14.7a Abs. 3 as amended by the BMF letter of 15.10.2025). Receiving is already built
+  (`einvoice.py`). Issuing becomes mandatory once the business leaves § 19; it then has to come
+  with VAT support anyway.
+- B2B customers of a small consultancy read the PDF, and their bookkeeping reads the XML. The
+  hybrid serves both with one file. A plain XRechnung XML is only needed for public buyers, and
+  the same builder produces it: the difference is the guideline ID plus four XRechnung-only fields
+  (see the table).
+- CII rather than UBL: ZUGFeRD and Factur-X embed CII only, so one syntax covers both cases.
+  `einvoice.py` already reads both syntaxes.
+- Versions current today: **ZUGFeRD 2.6 / Factur-X 1.10** were published on 8 Dec 2026 and apply
+  from **4 Jan 2027**; until then 2.5.2 is current. Code list and Schematron fixes only, backward
+  compatible (ferd-net.de news and downloads, fnfe-mpe.org). **XRechnung 3.0.2** (spec of
+  20.06.2024), KoSIT validator configuration **v2026-08-31** (CEN Schematron 1.3.16), KoSIT
+  validator **1.6.3**. The embedded XML does not carry the ZUGFeRD minor version: the guideline ID
+  `urn:cen.eu:en16931:2017` and the XMP `fx:Version 1.0` are the same across 2.x.
+
+## § 19 UStG in EN 16931
+
+| What | Value | Rule / source |
+|---|---|---|
+| VAT category BT-118, BT-151 | `E` (exempt), rate `0` | BR-E-*. Category `O` is wrong here: BR-O-02 forbids a seller VAT ID, and § 19 is an exemption since 2025 |
+| Exemption reason BT-120 | "Kein Ausweis von Umsatzsteuer, da Kleinunternehmer gemäß § 19 UStG" | BR-E-10 (BT-120 or BT-121). Wording from XRechnung 3.0.2 spec section 13.3, which puts the same text into BT-33 |
+| Exemption reason code BT-121 | none | No VATEX code for § 19 in code list 1.3.17; the XRechnung spec says not to send one |
+| Tax totals | BT-110 = 0.00, BT-117 = 0.00, BT-116 = net | BR-E-08, BR-E-09 |
+| § 34a Nr. 5 UStDV note | BT-22 note with subject code `REG`, as printed (`SMALL_BUSINESS_NOTE`) | free text |
+| Seller tax number BT-32 | Steuernummer, CII `SpecifiedTaxRegistration/ID schemeID="FC"` | satisfies BR-E-02 and BR-DE-16 |
+| Seller identifier BT-29 | **also the Steuernummer**, if there is no USt-IdNr | **BR-CO-26** accepts BT-29, BT-30 or BT-31 but not BT-32. A first run without BT-29 was rejected for exactly this reason. The FeRD § 19 sample does the same. Alternative: request a USt-IdNr (BT-31) from the BZSt |
+
+Stornorechnung: **type code 384** (corrected invoice) with BG-3 (BT-25 = original number, BT-26 =
+original date). Amounts are negative, as in the app; **BR-27 forbids a negative net price**, so a
+position is quantity `-1` at the positive price. This matches the FeRD sample `E20_Rechnungskorrektur`
+and the federal FAQ (e-rechnung-bund.de). 381 (credit note, positive amounts) also validates, but
+XRechnung defines it as a commercial credit note. BR-DE-26 (a warning) expects BG-3 for 384. The
+BMF letter of 15.10.2026 (Rn. 20–21) leaves the type code open, provided the document is
+unambiguous.
+
+## Field mapping and missing data
+
+"App" means `InvoiceData`, `Sender` (`config/sender.toml`) and the invoice form (`new.html`).
+XR = required only by the XRechnung CIUS, not by the ZUGFeRD EN 16931 profile.
+
+| BT | Meaning | CII | App today | Gap |
+|---|---|---|---|---|
+| 1, 2, 3 | number, date, type | `ExchangedDocument` | `number`, `issue_date`, 380/384 | none |
+| 9, 20 | due date, terms | `SpecifiedTradePaymentTerms` | `due_date`, `payment_days` | none (BR-CO-25) |
+| 10 | buyer reference / Leitweg-ID | `BuyerReference` | none | **XR (BR-DE-15)**: form field, per invoice |
+| 13 | order reference | `BuyerOrderReferencedDocument` | none | optional; useful for customers with POs |
+| 22 | notes | `IncludedNote` | § 19 note, Storno reference | none |
+| 25, 26 | original invoice | `InvoiceReferencedDocument` | `cancels_invoice_id` → number, date | none |
+| 27, 29, 32, 33 | seller name, ID, Steuernummer, legal info | `SellerTradeParty` | `name`, `tax_number` | none (BT-29 = Steuernummer) |
+| 31 | seller VAT ID | `SpecifiedTaxRegistration schemeID="VA"` | none | optional `vat_id` in sender.toml |
+| 34 | seller electronic address | `URIUniversalCommunication schemeID="EM"` | `email` | none |
+| 35–40 | seller address | `PostalTradeAddress` | `street`, `city` as "12345 Ort" | postcode split by regex (works for DE); **country** missing: `country = "DE"` in sender.toml |
+| 41, 42, 43 | seller contact | `DefinedTradeContact` | `account_holder`, none, `email` | **phone missing, XR (BR-DE-6)**: `phone` in sender.toml |
+| 44, 50–55 | buyer name, address | `BuyerTradeParty` | `customer_name/street/city` | postcode split; **buyer country** missing (form field, default DE) |
+| 49 | buyer electronic address | `BuyerTradeParty/URIUniversalCommunication` | none | **XR (PEPPOL-EN16931-R010)**: buyer e-mail, form field |
+| 72 / 73, 74 | delivery date / period | `ActualDeliverySupplyChainEvent` / `BillingSpecifiedPeriod` | `service_date` free text; the form has `service_from`, `service_to` | parse the text (prototype) or store both dates in `payload_json` |
+| 81, 84–86 | SEPA credit transfer 58, IBAN, holder, BIC | `SpecifiedTradeSettlementPaymentMeans` | `iban`, `account_holder`, `bic` | none. Storno: code `1`, since the buyer's IBAN for a refund is unknown (BR-DE-1 needs BG-16) |
+| 126–154 | lines | `IncludedSupplyChainTradeLineItem` | `LineItem` title, description, amount | quantity 1, unit `C62`; no quantity/unit price in the app (fine for EN 16931) |
+
+Running the XRechnung variant with only today's data gives exactly the expected rejections
+(`invoice-xrechnung-appdata.xml`): BR-DE-15 (BT-10), BR-DE-6 (BT-42), PEPPOL-EN16931-R010 (BT-49).
+The EN 16931 variant is **valid with today's data**, apart from the BT-29 fix in the builder.
+
+How to collect it, without touching hashed or immutable columns:
+
+- `sender.toml`: `country` (default `DE`), `phone`, optional `vat_id`. Add them to `Sender` with
+  defaults, so existing files and snapshots keep working. They are snapshotted into `payload_json`
+  as today.
+- Invoice form: checkbox "E-Rechnung (ZUGFeRD) erzeugen", buyer country (default DE), and under
+  "XRechnung" the buyer reference and buyer e-mail. Store them in `payload_json` under
+  `"einvoice": {...}`. That column is written once and covered by the immutability trigger, so no
+  migration of existing rows is needed.
+- One additive migration: `ALTER TABLE invoices ADD COLUMN einvoice TEXT NOT NULL DEFAULT ''
+  CHECK (einvoice IN ('', 'en16931', 'xrechnung'))`, recreate `invoices_immutable` with the new
+  column (same pattern as `kind` and `from_quote_id`). It marks which documents carry XML, for the
+  list, the export and the auditor view.
+- Quotes stay as they are (no e-invoice).
+
+## PDF/A-3b and the hybrid
+
+Both ways produce files that **pass veraPDF 1.30.4 (PDF/A-3b) and Mustang 2.27.0 (ZUGFeRD 2.6
+rules)**. Both ran in a `debian:trixie-slim` container with the Debian packages (reportlab 4.3.1,
+pikepdf 9.5.2) and also on reportlab 5.0.1. Output is byte-identical across runs (`invariant=1`,
+`deterministic_id=True`). The app's own receiving code (`einvoice.from_pdf`, via `pdfdetach`)
+reads both back correctly.
+
+What a hybrid needs: XMP metadata with `pdfaid:part=3`, `conformance=B`, the Factur-X fields
+(`fx:DocumentType INVOICE`, `fx:DocumentFileName factur-x.xml`, or `xrechnung.xml` for the
+XRechnung profile, `fx:Version 1.0`, `fx:ConformanceLevel EN 16931` or `XRECHNUNG`) and the PDF/A
+extension schema describing them; Info and XMP values must agree. It also needs an sRGB output
+intent, the XML as `/EmbeddedFile /Subtype /text#2Fxml` with `/AFRelationship /Alternative`,
+listed in `/Names/EmbeddedFiles` and in the catalog's `/AF`, and every font embedded (the app
+uses only embedded TTFs).
+
+1. **reportlab only** (`PdfA3Canvas`): adds the objects to reportlab's catalog before saving. Two
+   traps found by veraPDF: reportlab writes `endstream` directly after binary data (ISO 19005
+   6.1.7.1, 15 failures on the font streams), and `PDFName` escapes `#`, so the MIME type has to
+   be written as a raw name. The first is fixed by wrapping `pdfdoc.PDFStream.format` during
+   `save()`. That works, but it depends on undocumented internals (`PDFCatalog.__NoDefault__`,
+   `PDFStream.format`) and, as written, patches a class while gunicorn runs 4 threads. A real
+   build would patch once at import, which changes the bytes of every PDF (and the pinned hashes
+   in `tests/test_pdf.py`).
+2. **pikepdf post-processing** (`attach_pikepdf`): renders the normal PDF and then adds the XMP,
+   the output intent and the attachment through documented APIs (`AttachedFileSpec` with
+   `relationship`). qpdf rewrites the streams with correct EOLs. The plain PDF path stays exactly
+   as it is today.
+
+**Choice: pikepdf.** `python3-pikepdf` 9.5.2 is in trixie for amd64, arm64, armhf and armel. It
+adds about 13 MB to `/usr`, pulling in python3-lxml, libqpdf30, libxml2 and libxslt. It keeps
+reportlab untouched, and invoices without e-invoice keep their current bytes. The reportlab way
+stays as a fallback without the extra package. The `factur-x` PyPI package is not needed.
+
+ICC profile: `sRGB.icc` from Debian `colord-data` (16 KB, CC0-1.0, `data/profiles/*` in its
+copyright file). **Vendor the file** into `src/invoices/` next to the fonts rather than installing
+the package, so the PDF bytes do not depend on a package version.
+
+Archive: the hybrid PDF is the archived document (write-once, SHA-256 as today). It contains the
+XML byte for byte, and the GoBD treat the XML as the invoice (Rz. 118 ff.). Optionally also store
+the XML as its own archive file for the export; that is a decision for build step 2.
+
+## Validation
+
+| File | KoSIT 1.6.3 + XRechnung conf 2026-08-31 | Mustang 2.27.0 | veraPDF 1.30.4 |
+|---|---|---|---|
+| invoice, EN 16931 | n/a (no XRechnung ID) | valid (1 warning PEPPOL-EN16931-R008: empty `ApplicableHeaderTradeDelivery` when only a period is known) | |
+| invoice, XRechnung | **accept** | valid | |
+| invoice, XRechnung, today's data only | reject: BR-DE-15, BR-DE-6, PEPPOL-EN16931-R010 (expected) | invalid | |
+| Storno 384 / 381, both profiles | **accept** | valid | |
+| hybrid PDF, reportlab and pikepdf, both profiles, and Storno 384 | | valid (PDF/A-3b and XML) | **PASS 3b** |
+
+Before the BT-29 fix, every file failed with BR-CO-26, so the validators do catch semantic errors.
+
+Downloads, all pinned with SHA-256 in `validate.sh` (GitHub release asset digests):
+
+- KoSIT validator `validator-1.6.3-standalone.jar` (10 MB), github.com/itplr-kosit/validator
+- XRechnung configuration `xrechnung-3.0.2-validator-configuration-2026-08-31.zip` (0.5 MB),
+  github.com/itplr-kosit/validator-configuration-xrechnung
+- Mustang `Mustang-CLI-2.27.0.jar` (58 MB, bundles veraPDF 1.30.4 and the ZUGFeRD 2.6 XSLT),
+  github.com/ZUGFeRD/mustangproject, also on Maven Central as `org.mustangproject:Mustang-CLI`
+- veraPDF greenfield 1.30.4, software.verapdf.org (izpack installer, PGP signature only, no
+  SHA-256). **Not needed in CI**: Mustang runs the same veraPDF PDF/A-3b profile.
+
+CI proposal: one extra job in `ci.yml`. It builds the test stage as today, generates the samples
+from the real code into a directory (a pytest marker or a small CLI command), runs
+`actions/setup-java` (Temurin 21, pinned by SHA like the other actions) and
+`actions/cache` keyed on the jar versions, then runs `validate.sh`. The SHA-256 check runs on
+every use, so a cache hit is also verified. Cost: about 70 MB cached, a few seconds per file
+(Mustang about 3 s per PDF, KoSIT about 4 s for 4 files). Keep it out of the Docker image:
+production needs no Java. Versions are bumped by hand. The weekly security workflow could warn when
+a newer KoSIT configuration or Mustang release exists.
+
+## Open questions for the Steuerberater
+
+1. BT-29: repeating the Steuernummer as "seller identifier" satisfies BR-CO-26. Is that fine, or
+   should the business get a USt-IdNr from the BZSt and use it as BT-31?
+2. Stornorechnung as type 384 with negative amounts and a reference to the original: agreed? If
+   the original was sent as an e-invoice, must the Stornorechnung also be one (BMF 15.10.2026
+   Rn. 20–21 speaks of mandatory e-invoices)? The plan is to make it one whenever the original was.
+3. The XML carries the BT-120 text from the XRechnung spec ("Kein Ausweis von Umsatzsteuer, da
+   Kleinunternehmer gemäß § 19 UStG") and the printed § 34a note as BT-22. Is the slightly
+   different wording between the PDF and the XML acceptable, or should BT-120 repeat the printed
+   sentence?
+4. For a hybrid the XML is the invoice. Is archiving the hybrid PDF, which contains the XML byte for
+   byte, enough, or should the XML also be kept as its own file?
+5. Does offering e-invoices change anything in the Verfahrensdokumentation beyond describing the
+   format and the validation?
+
+## Build steps
+
+Weights sum to 100. The turn counts are rough estimates for one agent each.
+
+1. **XML builder and data (40, about 120 turns).** Move `cii.py` into `src/invoices/einvoice_out.py`
+   (stdlib only). Add `Sender` fields `country`, `phone`, `vat_id` with defaults, and the form
+   fields (opt-in checkbox, buyer country, and buyer reference and e-mail under XRechnung), stored
+   in `payload_json`. Add the `einvoice` column migration and trigger, structured service dates,
+   and a "XML herunterladen" link for XRechnung buyers. Unit tests with golden XML; validation
+   tests are step 3.
+2. **Hybrid PDF and Storno (35, about 100 turns).** Add python3-pikepdf to the Dockerfile and
+   pyproject, vendor `sRGB.icc`, add `attach_pikepdf` in `pdf.py` and use it in
+   `archive.create_invoice` when opted in. A Stornorechnung of an e-invoice becomes an e-invoice
+   (384 + BG-3). Show the e-invoice in the detail view, export and auditor index. Update
+   Verfahrensdokumentation part 3 and GOBD.md #15.
+3. **CI validation (25, about 60 turns).** Generate samples from the real code paths (invoice,
+   multi-position, period, Storno, both profiles), add the Java job with cached and checksummed
+   jars, and document version bumps. Optionally run it locally from `deploy-check.sh`.
