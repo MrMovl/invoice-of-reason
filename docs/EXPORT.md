@@ -23,6 +23,7 @@ successful or not, is recorded in the control log (`control_runs.kind = export`)
 | `index.xml` | GDPdU "Beschreibungsstandard", `<!DOCTYPE DataSet SYSTEM "gdpdu-01-03-2019.dtd">` |
 | `gdpdu-01-03-2019.dtd` | The DTD, which the standard requires next to `index.xml` |
 | `archive/<pdf_path>` | Archived invoice PDFs, and the quote PDFs below `archive/angebote/` |
+| `archive/<xml_path>` | The archived XML of e-invoices (CII), next to their hybrid PDF, exactly as archived |
 | `expenses/<doc_path>` | Uploaded expense documents, original format |
 | `README.txt` | German explanation for the auditor: format, links between tables, status values, event actions |
 

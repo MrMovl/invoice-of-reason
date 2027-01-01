@@ -65,7 +65,7 @@ Technische Details zu Befehlen: `README.md`, `docs/BACKUP.md`, `docs/EXPORT.md` 
   manuell über die Backups-Seite.
 - Vor jeder Sicherung: Prüfung aller Dateien gegen ihre Prüfsummen, der Hash-Ketten und der
   Trigger. Bei einem Fehler wird keine Sicherung erstellt und der Fehler protokolliert.
-- Inhalt: konsistente Kopie der Datenbank, alle Rechnungs-PDFs, alle Belegdateien, der Ordner
+- Inhalt: konsistente Kopie der Datenbank, alle Rechnungs-PDFs und E-Rechnungs-XML, alle Belegdateien, der Ordner
   `dokumentation/` (Teil 6 und weitere Unterlagen) sowie ein Manifest mit SHA-256 jeder Datei und
   den Kettenenden (Teil 3.4).
 - Aufbewahrung: die letzten 30 Sicherungen und dauerhaft die jeweils letzte Sicherung jedes Monats.
@@ -118,7 +118,7 @@ Technische Details zu Befehlen: `README.md`, `docs/BACKUP.md`, `docs/EXPORT.md` 
     ungefiltert),
   - `index.xml` nach dem Beschreibungsstandard mit Feldbeschreibungen und Verknüpfungen, dazu die
     DTD `gdpdu-01-03-2019.dtd` (Version 1.6); Datensätze ab Zeile 2 jeder CSV-Datei,
-  - allen zugehörigen Rechnungs-PDFs und Belegdateien im Originalformat,
+  - allen zugehörigen Rechnungs-PDFs, bei E-Rechnungen der archivierten XML, und Belegdateien im Originalformat,
   - `README.txt` mit Erläuterungen zu Format, Verknüpfungen, Statuswerten, Protokollaktionen und
     der Hash-Kette.
   Vor dem Export werden alle Dateien, Ketten und Trigger geprüft; bei einem Fehler wird nicht

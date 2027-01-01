@@ -28,6 +28,12 @@ def enabled(monkeypatch):
 
 
 @pytest.fixture
+def disabled(monkeypatch):
+    """The switch turned off again (einvoice_out.ISSUING_ENABLED), e.g. after a validator finding."""
+    monkeypatch.setattr(einvoice_out, "ISSUING_ENABLED", False)
+
+
+@pytest.fixture
 def store(env):
     s = load_settings()
     conn = db.connect(s.db_path)
@@ -260,8 +266,12 @@ def test_build_refuses_characters_xml_cannot_carry():
 
 # ── Form validation ───────────────────────────────────────────────────────
 
-def test_issuing_is_off_until_the_hybrid_pdf_is_archived():
-    assert einvoice_out.ISSUING_ENABLED is False
+def test_issuing_is_on():
+    # Build step 2 archives the XML and the hybrid PDF (test_einvoice_pdf.py).
+    assert einvoice_out.ISSUING_ENABLED is True
+
+
+def test_switched_off_the_form_refuses_an_einvoice(disabled):
     with pytest.raises(archive.ArchiveError, match="noch nicht erzeugt"):
         archive.parse_invoice_form(invoice_form(**einvoice_form()))
     # Without the checkbox the e-invoice fields are ignored.
@@ -274,6 +284,7 @@ def test_issue_and_cancel_refuse_e_invoices_while_switched_off(store, monkeypatc
         m.setattr(einvoice_out, "ISSUING_ENABLED", True)
         inp = archive.parse_invoice_form(invoice_form(**einvoice_form()))
         inv = issue(s, conn, number="2026-001", **einvoice_form())
+    monkeypatch.setattr(einvoice_out, "ISSUING_ENABLED", False)
     assert inp.einvoice is not None
     with pytest.raises(archive.ArchiveError, match="noch nicht erzeugt"):
         archive.issue_invoice(conn, s.archive_dir, replace(inp, number="2026-002"), load_sender(s.sender_file),
@@ -352,7 +363,7 @@ def test_sender_data_is_checked_when_issuing(store, enabled):
     assert conn.execute("SELECT COUNT(*) FROM invoices").fetchone()[0] == 1
 
 
-def test_web_form_hides_the_fields_while_issuing_is_off(logged_in):
+def test_web_form_hides_the_fields_while_issuing_is_off(logged_in, disabled):
     assert 'name="einvoice"' not in logged_in.get("/invoices/new").get_data(as_text=True)
 
 

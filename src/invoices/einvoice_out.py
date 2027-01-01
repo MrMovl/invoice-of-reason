@@ -1,9 +1,10 @@
 """Outgoing e-invoices: UN/CEFACT CII XML (EN 16931) for an invoice of a Kleinunternehmer.
 
-Build step 1 of docs/EINVOICE-ISSUE.md. The XML is the Factur-X / ZUGFeRD "EN 16931" profile; with
-a buyer reference (Leitweg-ID) it carries the XRechnung guideline ID and the fields the XRechnung
-CIUS requires. Standard library only, and deterministic: the same record always gives the same
-bytes, so the XML can be rebuilt from the immutable `payload_json` of an invoice (`from_payload`).
+Built in step 1 of docs/EINVOICE-ISSUE.md; step 2 embeds it in the PDF (pdfa.py). The XML is the
+Factur-X / ZUGFeRD "EN 16931" profile; with a buyer reference (Leitweg-ID) it carries the
+XRechnung guideline ID and the fields the XRechnung CIUS requires. Standard library only, and
+deterministic: the same record always gives the same bytes, so the XML can be rebuilt from the
+immutable `payload_json` of an invoice (`from_payload`).
 
 § 19 UStG is encoded as validated in the spike: VAT category E at rate 0 with the exemption reason
 as text (BT-120, no VATEX code exists for it), the printed § 34a note as a BT-22 note with subject
@@ -27,7 +28,7 @@ from .pdf import SMALL_BUSINESS_NOTE, Cancellation, InvoiceData, LineItem, Sende
 # Switched on with build step 2, which archives the XML and the hybrid PDF. The `einvoice` column
 # of an invoice is immutable and tied to its archived XML (migration 16), so a row can never claim
 # an e-invoice without it. Off refuses every new e-invoice (form, issue_invoice, cancel_invoice).
-ISSUING_ENABLED = False
+ISSUING_ENABLED = True
 
 RSM = "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
 RAM = "urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100"
