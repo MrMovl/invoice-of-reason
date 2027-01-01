@@ -1,8 +1,8 @@
 # Issuing e-invoices (spike for docs/GOBD.md #15)
 
-Status: **build steps 1 and 2 of 3 done** (XML builder and data; hybrid PDF, archive and
-Storno, see "Build steps"); issuing is switched on (`einvoice_out.ISSUING_ENABLED = True`). Step 3
-(validators in CI) is open. The spike's
+Status: **build steps 1 to 3 done** (XML builder and data; hybrid PDF, archive and Storno;
+validators in CI, see "Build steps"); issuing is switched on (`einvoice_out.ISSUING_ENABLED = True`).
+The spike's
 prototype code (`cii.py`, `pdfa.py`, `validate.sh`) is on the branch `spike/einvoice-issue`
 (commit 9da7011), not in main. As of 2027-01-01.
 
@@ -158,10 +158,12 @@ followed.
 | Storno 384 / 381, both profiles | **accept** | valid | |
 | hybrid PDF, reportlab and pikepdf, both profiles, and Storno 384 | | valid (PDF/A-3b and XML) | **PASS 3b** |
 | step 2, from the app (`test_sample_documents_for_the_validators`): invoice and Storno, EN 16931 and XRechnung, PDF and XML (8 files) | **accept** (both XRechnung XML) | valid, 0 warnings (all 8) | **PASS 3b** (all 4 PDFs) |
+| step 3, CI samples (`scripts/einvoice-samples.py`, 10 files, see below) | **accept** (both XRechnung XML) | valid, 0 warnings (all 10, PDF/A-3b included) | via Mustang |
+| step 3, tampered: GrandTotalAmount changed in an XRechnung XML, `pdfaid:part` removed from a PDF | **reject** | invalid (BR-CO-15; PDF/A) | |
 
 Before the BT-29 fix, every file failed with BR-CO-26, so the validators do catch semantic errors.
 
-Downloads, all pinned with SHA-256 in `validate.sh` (GitHub release asset digests):
+Downloads, all pinned with SHA-256 in `scripts/einvoice-validate.sh` (GitHub release asset digests):
 
 - KoSIT validator `validator-1.6.3-standalone.jar` (10 MB), github.com/itplr-kosit/validator
 - XRechnung configuration `xrechnung-3.0.2-validator-configuration-2026-08-31.zip` (0.5 MB),
@@ -171,14 +173,49 @@ Downloads, all pinned with SHA-256 in `validate.sh` (GitHub release asset digest
 - veraPDF greenfield 1.30.4, software.verapdf.org (izpack installer, PGP signature only, no
   SHA-256). **Not needed in CI**: Mustang runs the same veraPDF PDF/A-3b profile.
 
-CI proposal: one extra job in `ci.yml`. It builds the test stage as today, generates the samples
-from the real code into a directory (a pytest marker or a small CLI command), runs
-`actions/setup-java` (Temurin 21, pinned by SHA like the other actions) and
-`actions/cache` keyed on the jar versions, then runs `validate.sh`. The SHA-256 check runs on
-every use, so a cache hit is also verified. Cost: about 70 MB cached, a few seconds per file
-(Mustang about 3 s per PDF, KoSIT about 4 s for 4 files). Keep it out of the Docker image:
-production needs no Java. Versions are bumped by hand. The weekly security workflow could warn when
-a newer KoSIT configuration or Mustang release exists.
+### In CI
+
+The workflow `.github/workflows/einvoice.yml` runs on pull requests and pushes to `main` that touch
+`src/invoices/**`, the Dockerfile, `.dockerignore`, the example sender, the two scripts or the
+workflow itself (and by hand via "Run workflow"):
+
+1. `docker build --target einvoice-samples --output type=local,dest=out/einvoice .` runs
+   `scripts/einvoice-samples.py` in the runtime image (Debian packages, pikepdf). It issues through
+   `archive.issue_invoice` and `archive.cancel_invoice` into a fresh database in a temporary data
+   directory with `config/sender.example.toml`: an EN 16931 invoice with three positions, a service
+   period, an order reference and special characters (`& < > „ “ ß ↔ ×`), one to an Austrian
+   buyer, an XRechnung with Leitweg-ID, order reference and period, and the Storno of the EN 16931
+   and the XRechnung invoice. Out come 5 PDFs and 5 XMLs. Java never enters an image.
+2. `actions/setup-java` (Temurin 21 JRE) and `actions/cache` for `~/.cache/einvoice-validators`,
+   keyed on `scripts/einvoice-validate.sh --versions`.
+3. `scripts/einvoice-validate.sh out/einvoice out/reports` downloads missing jars, checks every
+   jar's SHA-256 on every run (a cache hit too; a mismatch deletes the file and fails), runs Mustang
+   on all files (for PDFs with veraPDF PDF/A-3b) and KoSIT on the XMLs with the XRechnung guideline
+   ID. Any invalid result or reject fails the job; the table goes to the job summary. On failure
+   the samples and reports are uploaded as the artifact `einvoice-validation` (14 days).
+
+Runtime: about 2 to 3 minutes, mostly the image build (apt) and about 35 s of validation
+(Mustang about 3 s per file, KoSIT one run for both XMLs); the first run also downloads 70 MB.
+
+Run it locally (Java 17 or newer, curl, unzip):
+
+```sh
+docker build --target einvoice-samples --output type=local,dest=out/einvoice .
+scripts/einvoice-validate.sh out/einvoice out/reports
+```
+
+Without a local Java: `docker run --rm -v "$PWD":/w -w /w eclipse-temurin:21-jre bash -c
+'apt-get update -qq && apt-get install -y -qq unzip && scripts/einvoice-validate.sh out/einvoice'`.
+
+**Bumping a validator** (by hand, there is no Dependabot for release assets): look at the releases
+of the three repositories above. In `scripts/einvoice-validate.sh` change the version
+(`KOSIT_VERSION`, `XR_CONF_VERSION` plus `XR_CONF_FILE` if the XRechnung version in the file name
+changed, `MUSTANG_VERSION`) and its checksum. Take the checksum from the release asset digest,
+`gh api repos/ZUGFeRD/mustangproject/releases/tags/core-2.28.0 --jq '.assets[] | .name + " " + .digest'`
+(the same for `itplr-kosit/validator`, tag `v1.x.y`, and
+`itplr-kosit/validator-configuration-xrechnung`, tag `vYYYY-MM-DD`), and confirm it with
+`sha256sum` on a downloaded copy. The cache key follows the versions, so the next run downloads the
+new jar. Check the job summary for new warnings and update the table above.
 
 ## Open questions for the Steuerberater
 
@@ -288,6 +325,7 @@ Weights sum to 100. The turn counts are rough estimates for one agent each.
    XML embedded in the archived PDF with the archived XML.
    **Known gap:** with 0 payment days the PDF prints "0 Tage netto" while BT-20 says "Sofort fällig";
    changing the PDF text would change the bytes of plain PDFs, so it is left for a separate change.
-3. **CI validation (25, about 60 turns).** Generate samples from the real code paths (invoice,
-   multi-position, period, Storno, both profiles), add the Java job with cached and checksummed
-   jars, and document version bumps. Optionally run it locally from `deploy-check.sh`.
+3. **CI validation (25, about 60 turns). Done.** `scripts/einvoice-samples.py` issues the samples
+   through the real code paths, `scripts/einvoice-validate.sh` runs the checksummed and cached
+   validators, `.github/workflows/einvoice.yml` runs both (see "Validation", "In CI"). Not done:
+   running it from `deploy-check.sh`.

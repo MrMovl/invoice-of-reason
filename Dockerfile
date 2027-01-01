@@ -48,3 +48,13 @@ COPY pyproject.toml ./
 USER app
 ENV HOME=/tmp
 RUN python3 -m pytest -q -p no:cacheprovider
+
+# E-invoice samples for the validators in CI (scripts/einvoice-validate.sh): issues a fixed set
+# through the real code paths and exports the PDFs and XMLs, no Java in any image:
+#   docker build --target einvoice-samples --output type=local,dest=out/einvoice .
+FROM runtime AS einvoice-samples-build
+COPY scripts/einvoice-samples.py ./scripts/
+RUN python3 scripts/einvoice-samples.py /tmp/samples
+
+FROM scratch AS einvoice-samples
+COPY --from=einvoice-samples-build /tmp/samples /

@@ -1,0 +1,61 @@
+name: E-invoice validation
+
+# Issues sample e-invoices through the real code (scripts/einvoice-samples.py) and checks them with
+# the official validators: Mustang (ZUGFeRD / Factur-X, veraPDF PDF/A-3b) and the KoSIT validator
+# with the XRechnung configuration (scripts/einvoice-validate.sh). Java runs only here, never in
+# the app image. Bumping a validator: docs/EINVOICE-ISSUE.md, "Validation".
+on:
+  pull_request:
+    paths: &paths
+      - "src/invoices/**"
+      - "config/sender.example.toml"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "scripts/einvoice-samples.py"
+      - "scripts/einvoice-validate.sh"
+      - ".github/workflows/einvoice.yml"
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: einvoice-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Issue samples
+        run: docker build --target einvoice-samples --output type=local,dest=out/einvoice .
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          java-package: jre
+      - name: Validator versions
+        id: versions
+        run: echo "key=einvoice-validators-$(scripts/einvoice-validate.sh --versions)" >> "$GITHUB_OUTPUT"
+      # The jars only; the script checks their SHA-256 on every run, cache hit or not.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/einvoice-validators
+          key: ${{ steps.versions.outputs.key }}
+      - name: Validate
+        run: scripts/einvoice-validate.sh out/einvoice out/reports
+      - name: Upload samples and reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: einvoice-validation
+          path: out/
+          retention-days: 14
+          if-no-files-found: ignore
