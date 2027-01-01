@@ -1,7 +1,8 @@
 """Invoice archive: numbering, issuing, status changes and integrity checks.
 
 Archived PDFs are write-once. They are created with exclusive mode, made read-only,
-and their SHA-256 is stored so any later modification is detectable.
+and their SHA-256 is stored so any later modification is detectable. An e-invoice archives its
+XML the same way, as its own file next to its hybrid PDF (docs/EINVOICE-ISSUE.md).
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from . import db, einvoice_out
+from . import db, einvoice_out, pdfa
 from .pdf import (
     SMALL_BUSINESS_NOTE,
     InvoiceData,
@@ -25,6 +26,8 @@ from .pdf import (
     Sender,
     format_amount,
     format_date,
+    LayoutOverflowError,
+    reference_size,
     render_invoice,
 )
 
@@ -74,6 +77,11 @@ def slugify(text: str, fallback: str = "Kunde") -> str:
 
 def pdf_filename(number: str, customer_name: str) -> str:
     return f"Rechnung_{number}_{slugify(customer_name)}.pdf"
+
+
+def xml_rel_path(pdf_rel_path: str) -> str:
+    """The archived XML of an e-invoice sits next to its PDF, same name, suffix .xml."""
+    return str(Path(pdf_rel_path).with_suffix(".xml"))
 
 
 def retain_until(issue_date: date, years: int) -> date:
@@ -226,13 +234,49 @@ def _write_once(archive_dir: Path, rel_path: str, data: bytes) -> None:
     target = archive_dir / rel_path
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with target.open("xb") as f:
+        f = target.open("xb")
+    except FileExistsError:
+        raise ArchiveError(f"Archivdatei existiert bereits: {rel_path}") from None
+    try:
+        with f:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-    except FileExistsError:
-        raise ArchiveError(f"Archivdatei existiert bereits: {rel_path}") from None
-    target.chmod(0o444)
+        target.chmod(0o444)
+    except BaseException:
+        # The file is ours (created just now by "xb"): a partial write must not block a retry.
+        target.unlink(missing_ok=True)
+        raise
+
+
+ORPHANS_DIR = ".orphans"
+
+
+def _move_orphans(conn: sqlite3.Connection, archive_dir: Path, rel_paths: list[str]) -> None:
+    """Move aside files no invoice refers to that sit where a new invoice's files go. They are left
+    by a crash between writing the files and the commit (the rollback cannot remove them). Each
+    move goes to `archive/.orphans/<UTC time>_<path>` and is logged in the system log, in its own
+    transaction, before the new invoice is written. A file a row refers to is never touched."""
+    moved = []
+    for rel in rel_paths:
+        target = archive_dir / rel
+        if not target.exists():
+            continue
+        if conn.execute("SELECT 1 FROM invoices WHERE pdf_path = ? OR xml_path = ?", (rel, rel)).fetchone():
+            continue  # a real archived document: _write_once refuses to overwrite it
+        stamp = db.now_iso()[:19].replace("-", "").replace(":", "")
+        dest = archive_dir / ORPHANS_DIR / f"{stamp}Z_{rel.replace('/', '_')}"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        n = 1
+        while dest.exists():
+            dest = dest.with_name(f"{stamp}Z-{n}_{rel.replace('/', '_')}")
+            n += 1
+        target.rename(dest)
+        moved.append(f"{rel} -> {dest.relative_to(archive_dir)} (sha256={sha256_file(dest)})")
+    if moved:
+        with conn:
+            db.add_system_event(conn, "archive_orphan",
+                                "Verwaiste Archivdatei ohne Rechnung verschoben: " + "; ".join(moved))
 
 
 @dataclass(frozen=True)
@@ -421,6 +465,15 @@ def parse_invoice_form(form) -> InvoiceInput:
         einvoice = einvoice_out.parse_form(form, customer_city, service_from, service_to)
     except einvoice_out.EInvoiceError as e:
         raise ArchiveError(str(e)) from None
+    if einvoice is not None:
+        # The references are printed on the PDF too: measure them with its font now, so a value
+        # that does not fit is refused here and not when the invoice is issued.
+        for label, value in printed_references(asdict(einvoice)):
+            try:
+                reference_size(label, value)
+            except LayoutOverflowError:
+                raise ArchiveError(f"{label} passt nicht in eine Zeile der Rechnung; bitte kürzen "
+                                   f"(je nach Zeichen passen etwa 45 bis 70).") from None
     return InvoiceInput(
         number=(form.get("number") or "").strip(),
         issue_date=issue_date,
@@ -519,9 +572,12 @@ def issue_invoice(
             link += (f", Angebotssumme {format_amount(Decimal(source_quote['amount_cents']) / 100)}, "
                      f"Rechnungssumme {format_amount(inp.amount)}")
         details.insert(0, link)
+    if inp.einvoice is not None and (warning := einvoice_out.leitweg_warning(inp.einvoice.leitweg_id)):
+        details.append(f"{warning} Bewusst so verwendet.")
     detail = "; ".join(details)
     data = inp.to_invoice_data()
-    pdf = render_invoice(data, sender)
+    references = printed_references(inp.einvoice.to_payload()) if inp.einvoice else ()
+    pdf = render_invoice(data, sender, references=references)
     rel_path = f"{data.issue_date.year}/{pdf_filename(number, data.customer_name)}"
     payload = {
         "invoice": {
@@ -534,14 +590,17 @@ def issue_invoice(
         # Fixed texts printed on this PDF; they change over time (e.g. the § 19 note in 2026).
         "texts": {"small_business_note": SMALL_BUSINESS_NOTE},
     }
+    xml = None
     if inp.einvoice is not None:
         payload["einvoice"] = inp.einvoice.to_payload()
+        xml, pdf = _einvoice_documents(payload, pdf)
     return _record(
         conn,
         archive_dir,
         rel_path,
         pdf,
         source="generated",
+        xml=xml,
         row={
             "number": number,
             "issue_date": data.issue_date.isoformat(),
@@ -564,10 +623,33 @@ def issue_invoice(
     )
 
 
+def printed_references(einvoice: dict) -> tuple[tuple[str, str], ...]:
+    """The buyer's references of an e-invoice (BT-10, BT-13) as rows for the PDF, so the readable
+    half of the hybrid carries the same references as its XML."""
+    rows = []
+    if einvoice.get("leitweg_id"):
+        rows.append(("Leitweg-ID", einvoice["leitweg_id"]))
+    if einvoice.get("order_reference"):
+        rows.append(("Ihre Bestellnummer / Referenz", einvoice["order_reference"]))
+    return tuple(rows)
+
+
+def _einvoice_documents(payload: dict, pdf: bytes) -> tuple[bytes, bytes]:
+    """The XML of an e-invoice from its payload and the rendered PDF made a hybrid with it. The
+    XML is built from the payload as it will be recorded, so `einvoice_out.from_payload` of the
+    stored row gives the same bytes; that rebuild is only a check, the archive keeps these bytes."""
+    try:
+        xml = einvoice_out.from_payload(json.loads(json.dumps(payload, ensure_ascii=False, sort_keys=True)))
+        return xml, pdfa.make_hybrid(pdf, xml, payload["einvoice"]["profile"])
+    except einvoice_out.EInvoiceError as e:
+        raise ArchiveError(str(e)) from None
+
+
 def _record(conn, archive_dir: Path, rel_path: str, pdf: bytes, source: str, row: dict,
-            detail: str = "", before_commit=None) -> int:
-    """Insert the row, log it, write the PDF once and commit, all or nothing. `before_commit(id)`
-    runs inside the same transaction (a cancellation updates its original there)."""
+            detail: str = "", before_commit=None, xml: bytes | None = None) -> int:
+    """Insert the row, log it, write the PDF (and the XML of an e-invoice) once and commit, all or
+    nothing. `before_commit(id)` runs inside the same transaction (a cancellation updates its
+    original there)."""
     now = db.now_iso()
     row = {
         **row,
@@ -578,23 +660,30 @@ def _record(conn, archive_dir: Path, rel_path: str, pdf: bytes, source: str, row
         "created_at": now,
         "updated_at": now,
     }
+    files = [(rel_path, pdf)]
+    if xml is not None:
+        row.update(xml_path=xml_rel_path(rel_path), xml_sha256=sha256_bytes(xml), xml_size=len(xml))
+        files.append((row["xml_path"], xml))
     cols = ", ".join(row)
     marks = ", ".join("?" for _ in row)
-    written = False
+    _move_orphans(conn, archive_dir, [path for path, _content in files])
+    written = []
     try:
         cur = conn.execute(f"INSERT INTO invoices ({cols}) VALUES ({marks})", tuple(row.values()))
         invoice_id = cur.lastrowid
+        hashes = [f"sha256={row['pdf_sha256']}"] + ([f"xml_sha256={row['xml_sha256']}"] if xml is not None else [])
         db.add_event(conn, invoice_id, "created" if source == "generated" else "imported",
-                     "; ".join(filter(None, [f"sha256={row['pdf_sha256']}", detail])))
+                     "; ".join(filter(None, [*hashes, detail])))
         if before_commit:
             before_commit(invoice_id)
-        _write_once(archive_dir, rel_path, pdf)
-        written = True
+        for path, content in files:
+            _write_once(archive_dir, path, content)
+            written.append(path)
         conn.commit()
     except BaseException as e:
         conn.rollback()
-        if written:
-            (archive_dir / rel_path).unlink(missing_ok=True)
+        for path in written:
+            (archive_dir / path).unlink(missing_ok=True)
         if isinstance(e, sqlite3.IntegrityError):
             raise ArchiveError(f"Rechnung konnte nicht gespeichert werden: {e}") from None
         raise
@@ -712,13 +801,28 @@ def verify_file(path: Path, sha256: str, missing: str = "PDF fehlt") -> str | No
 
 
 def verify_invoice(archive_dir: Path, row) -> str | None:
-    """Return None if the archived PDF matches its recorded hash, else a problem description."""
-    return verify_file(archive_dir / row["pdf_path"], row["pdf_sha256"])
+    """Return None if the archived PDF, and the XML of an e-invoice, match their recorded hashes,
+    else a problem description."""
+    problem = verify_file(archive_dir / row["pdf_path"], row["pdf_sha256"])
+    xml_path = row["xml_path"] if "xml_path" in row.keys() else None
+    if problem is None and xml_path:
+        problem = verify_file(archive_dir / xml_path, row["xml_sha256"], missing="XML fehlt")
+        if problem:
+            problem = f"E-Rechnung (XML): {problem}"
+    if problem is None and xml_path:
+        # Defence in depth: the XML in the hybrid PDF must be the archived XML, byte for byte.
+        try:
+            attached = pdfa.attached_xml((archive_dir / row["pdf_path"]).read_bytes())
+        except einvoice_out.EInvoiceError as e:
+            return f"E-Rechnung: {e}"
+        if attached is None or attached[1] != (archive_dir / xml_path).read_bytes():
+            problem = "E-Rechnung: die in der PDF eingebettete XML stimmt nicht mit der archivierten XML überein"
+    return problem
 
 
 def verify_all(conn: sqlite3.Connection, archive_dir: Path) -> list[tuple[str, str]]:
     problems = []
-    for row in conn.execute("SELECT number, pdf_path, pdf_sha256 FROM invoices ORDER BY number"):
+    for row in conn.execute("SELECT * FROM invoices ORDER BY number"):
         problem = verify_invoice(archive_dir, row)
         if problem:
             problems.append((row["number"], problem))
@@ -789,7 +893,6 @@ def cancel_invoice(
     )
     info = Cancellation(original_number=orig["number"], original_date=original_date, refund=refund,
                         small_business_note=note)
-    pdf = render_invoice(data, sender, cancellation=info)
     rel_path = f"{issue_date.year}/Stornorechnung_{number}_{slugify(orig['customer_name'])}.pdf"
     payload = {
         "invoice": {
@@ -809,13 +912,20 @@ def cancel_invoice(
         # The Stornorechnung of an e-invoice is one too, of the same profile and to the same buyer
         # (docs/EINVOICE-ISSUE.md): type 384 with a reference to the original.
         if not einvoice_out.ISSUING_ENABLED:
-            raise ArchiveError("Die Rechnung ist eine E-Rechnung, ihre Stornorechnung wäre auch eine; "
-                               "E-Rechnungen können derzeit nicht erzeugt werden.")
+            raise ArchiveError("Die Rechnung ist eine E-Rechnung, ihre Stornorechnung muss auch eine sein. "
+                               "Das Erzeugen von E-Rechnungen ist derzeit ausgeschaltet "
+                               "(einvoice_out.ISSUING_ENABLED); die Stornorechnung kann erstellt werden, "
+                               "sobald es nach Behebung des Fehlers wieder eingeschaltet ist.")
         payload["einvoice"] = {**original_einvoice, "refund": refund}
         try:
             einvoice_out.check_sender(sender, orig["einvoice"])
         except einvoice_out.EInvoiceError as e:
             raise ArchiveError(str(e)) from None
+    references = printed_references(payload["einvoice"]) if "einvoice" in payload else ()
+    pdf = render_invoice(data, sender, cancellation=info, references=references)
+    xml = None
+    if "einvoice" in payload:
+        xml, pdf = _einvoice_documents(payload, pdf)
 
     def update_original(cancellation_id: int) -> None:
         conn.execute("UPDATE invoices SET status = 'cancelled', updated_at = ? WHERE id = ?",
@@ -825,7 +935,7 @@ def cancel_invoice(
                      f"Grund: {quote(reason)}")
 
     return _record(
-        conn, archive_dir, rel_path, pdf, source="generated",
+        conn, archive_dir, rel_path, pdf, source="generated", xml=xml,
         row={
             "number": number,
             "issue_date": issue_date.isoformat(),

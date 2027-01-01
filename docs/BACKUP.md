@@ -5,11 +5,11 @@
 The `backup` service in `docker-compose.yml` runs `invoices backup` once at start and then every
 24 hours. Each run:
 
-1. Verifies every archived PDF and expense document against its stored SHA-256. If anything is off, the backup fails
+1. Verifies every archived PDF, e-invoice XML and expense document against its stored SHA-256. If anything is off, the backup fails
    loudly instead of copying a damaged archive.
 2. Takes a consistent SQLite snapshot with the online backup API (safe while the app runs).
 3. Writes `backups/invoices-backup-YYYYMMDD-HHMMSS.tar.gz` containing `invoices.sqlite3`,
-   `archive/**.pdf`, `expenses/**` (uploaded expense documents), `dokumentation/**` (see below) and
+   `archive/**.pdf`, `archive/**.xml` (the archived XML of e-invoices), `expenses/**` (uploaded expense documents), `dokumentation/**` (see below) and
    `manifest.json` (SHA-256 of every file and the heads of the log hash chains). `restore-test` checks that the live database
    still contains those heads, which reveals removed recent log entries. Off-site copies of the
    manifests are what makes this an external anchor.

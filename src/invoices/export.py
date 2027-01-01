@@ -97,6 +97,9 @@ DESCRIPTIONS = {
     "pdf_path": "Pfad der archivierten PDF im Ordner archive/",
     "pdf_sha256": "SHA-256-Prüfsumme der archivierten PDF",
     "pdf_size": "Dateigröße der PDF in Bytes",
+    "xml_path": "Bei einer E-Rechnung: Pfad der archivierten XML (CII) im Ordner archive/; leer = keine E-Rechnung",
+    "xml_sha256": "SHA-256-Prüfsumme der archivierten XML",
+    "xml_size": "Dateigröße der XML in Bytes",
     "payload_json": "Vollständige Eingabedaten inkl. Absenderdaten zum Erstellungszeitpunkt (JSON)",
     "retain_until": "Frühestes Ende der Aufbewahrung (Mindestfrist, läuft nicht ab, solange die Festsetzungsfrist offen ist, § 147 Abs. 3 AO)",
     "created_at": "Erfasst am (UTC)",
@@ -256,6 +259,9 @@ def _create_export(settings: Settings, year: str | None) -> Path:
     rows = {name: r for name, _cols, r in tables}
     documents = [(f"archive/{r['pdf_path']}", settings.archive_dir / r["pdf_path"], r["pdf_sha256"], r["number"])
                  for r in rows["invoices"]]
+    # The XML of an e-invoice, exactly as archived (never rebuilt).
+    documents += [(f"archive/{r['xml_path']}", settings.archive_dir / r["xml_path"], r["xml_sha256"],
+                   f"{r['number']} (XML)") for r in rows["invoices"] if r["xml_path"]]
     documents += [(f"expenses/{r['doc_path']}", settings.expenses_dir / r["doc_path"], r["doc_sha256"],
                    f"Beleg {r['id']}") for r in rows["expenses"]]
     documents += [(f"archive/{r['pdf_path']}", settings.archive_dir / r["pdf_path"], r["pdf_sha256"],
@@ -504,7 +510,8 @@ quotes.csv            Angebote (keine Buchungsbelege)
 quote_events.csv      Änderungsprotokoll der Angebote
 euer_zeilen.csv       Auswertung: Einnahmen und Ausgaben je Jahr nach den Zeilen der Anlage EÜR
 euer_belege.csv       Auswertung: Zuordnung jedes zählenden Belegs zu seiner Zeile der Anlage EÜR
-archive/              Die archivierten Rechnungs-PDFs, Pfad wie in invoices.pdf_path, und unter
+archive/              Die archivierten Rechnungs-PDFs, Pfad wie in invoices.pdf_path, bei
+                      E-Rechnungen daneben die XML, Pfad wie in invoices.xml_path, und unter
                       archive/angebote/ die Angebots-PDFs, Pfad wie in quotes.pdf_path
 expenses/             Die hochgeladenen Belege im Originalformat, Pfad wie in expenses.doc_path
 
@@ -543,6 +550,7 @@ events.invoice_id          -> invoices.id
 expense_events.expense_id  -> expenses.id
 quote_events.quote_id      -> quotes.id
 invoices.pdf_path          -> Datei archive/<pdf_path>, Prüfsumme invoices.pdf_sha256
+invoices.xml_path          -> Datei archive/<xml_path>, Prüfsumme invoices.xml_sha256 (E-Rechnung)
 expenses.doc_path          -> Datei expenses/<doc_path>, Prüfsumme expenses.doc_sha256
 quotes.pdf_path            -> Datei archive/<pdf_path>, Prüfsumme quotes.pdf_sha256
 Alle Dateien wurden vor dem Export gegen ihre SHA-256-Prüfsumme geprüft.

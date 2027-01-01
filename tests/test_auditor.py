@@ -106,7 +106,12 @@ def test_every_endpoint_is_allowlisted_or_refused(app, auditor_client, data):
         for method in sorted(rule.methods - {"HEAD", "OPTIONS"}):
             resp = auditor_client.open(url, method=method, data={"csrf_token": csrf, "year": "2025"})
             where = f"{method} {url} ({rule.endpoint})"
-            if method == "GET" and rule.endpoint in web.AUDITOR_ENDPOINTS:
+            if method == "GET" and rule.endpoint == "web.invoice_xml":
+                # Allowlisted on purpose: the archived XML of an e-invoice is part of the invoice.
+                # The test invoice is none, so it has no XML (the e-invoice case is tested in
+                # test_einvoice_pdf.py).
+                assert resp.status_code == 404, where
+            elif method == "GET" and rule.endpoint in web.AUDITOR_ENDPOINTS:
                 assert resp.status_code in (200, 302), where
             else:
                 assert resp.status_code == 403, where

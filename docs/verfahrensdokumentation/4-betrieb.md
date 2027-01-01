@@ -65,9 +65,10 @@ Technische Details zu Befehlen: `README.md`, `docs/BACKUP.md`, `docs/EXPORT.md` 
   manuell über die Backups-Seite.
 - Vor jeder Sicherung: Prüfung aller Dateien gegen ihre Prüfsummen, der Hash-Ketten und der
   Trigger. Bei einem Fehler wird keine Sicherung erstellt und der Fehler protokolliert.
-- Inhalt: konsistente Kopie der Datenbank, alle Rechnungs-PDFs, alle Belegdateien, der Ordner
-  `dokumentation/` (Teil 6 und weitere Unterlagen) sowie ein Manifest mit SHA-256 jeder Datei und
-  den Kettenenden (Teil 3.4).
+- Inhalt: konsistente Kopie der Datenbank, alle Rechnungs-PDFs und E-Rechnungs-XML, alle
+  Belegdateien, der Ordner `dokumentation/` (Teil 6 und weitere Unterlagen) sowie ein Manifest mit
+  SHA-256 jeder Datei und den Kettenenden (Teil 3.4). Verwaiste Dateien in `archive/.orphans/`
+  (4.5) sind als PDF bzw. XML mit darin.
 - Aufbewahrung: die letzten 30 Sicherungen und dauerhaft die jeweils letzte Sicherung jedes Monats.
 - Kopie außerhalb des Servers: Ziel, Häufigkeit, Verschlüsselung und Schlüsselaufbewahrung in
   Teil 6.
@@ -81,6 +82,21 @@ Technische Details zu Befehlen: `README.md`, `docs/BACKUP.md`, `docs/EXPORT.md` 
 - `invoices restore <Datei> <leeres Verzeichnis>` stellt produktiv wieder her; danach
   `invoices verify`. Ablauf in `docs/BACKUP.md`.
 - Eine Sicherung ist ein gewöhnliches tar.gz-Archiv und auch ohne das Programm lesbar.
+
+**Abbruch beim Erstellen einer Rechnung (verwaiste Dateien).** Eine Rechnung wird gespeichert,
+indem erst ihre Dateien (PDF, bei einer E-Rechnung auch die XML) geschrieben werden und dann der
+Datenbankvorgang abgeschlossen wird. Scheitert das Schreiben einer Datei (z. B. Datenträger voll),
+entfernt das Programm die angefangene Datei und verwirft den Datensatz; ein neuer Versuch ist
+sofort möglich. Bricht dagegen der Prozess selbst zwischen Schreiben und Abschluss ab (Absturz,
+Stromausfall), bleiben Dateien ohne Datensatz zurück; die Rechnung gilt als nicht erstellt, ihre
+Nummer als nicht vergeben. Beim nächsten Erstellen unter derselben Nummer verschiebt das Programm
+solche Dateien, auf die kein Datensatz in `invoices` verweist, nach
+`archive/.orphans/<UTC-Zeit>Z_<Pfad>` und trägt das mit altem Pfad, neuem Pfad und SHA-256 im
+Systemprotokoll ein (`archive_orphan`, Teil 3.2), bevor es die neuen Dateien schreibt. Eine Datei,
+auf die ein Datensatz verweist, wird nie verschoben oder überschrieben. Die verschobenen Dateien
+werden nicht gelöscht; sie sind keine Rechnungen (nie versandt, ohne Datensatz), können aber bei
+der Klärung eines Abbruchs helfen und liegen mit in jeder Sicherung. Einträge `archive_orphan`
+sind bei der Durchsicht des Systemprotokolls zu beachten.
 
 ## 4.6 Datenzugriff der Finanzbehörde (Rz. 158–178)
 
@@ -118,7 +134,7 @@ Technische Details zu Befehlen: `README.md`, `docs/BACKUP.md`, `docs/EXPORT.md` 
     ungefiltert),
   - `index.xml` nach dem Beschreibungsstandard mit Feldbeschreibungen und Verknüpfungen, dazu die
     DTD `gdpdu-01-03-2019.dtd` (Version 1.6); Datensätze ab Zeile 2 jeder CSV-Datei,
-  - allen zugehörigen Rechnungs-PDFs und Belegdateien im Originalformat,
+  - allen zugehörigen Rechnungs-PDFs, bei E-Rechnungen der archivierten XML, und Belegdateien im Originalformat,
   - `README.txt` mit Erläuterungen zu Format, Verknüpfungen, Statuswerten, Protokollaktionen und
     der Hash-Kette.
   Vor dem Export werden alle Dateien, Ketten und Trigger geprüft; bei einem Fehler wird nicht

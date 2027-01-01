@@ -169,7 +169,7 @@ def inject_globals():
 AUDITOR_ENDPOINTS = frozenset({
     "static", "web.healthz", "web.login",
     "web.index",
-    "web.invoice_list", "web.invoice_detail", "web.invoice_pdf",
+    "web.invoice_list", "web.invoice_detail", "web.invoice_pdf", "web.invoice_xml",
     "web.quote_list", "web.quote_detail", "web.quote_pdf",
     "web.expense_list", "web.expense_detail", "web.expense_file",
     "web.external_receipts",
@@ -572,7 +572,8 @@ def invoice_preview():
 
     try:
         inp = archive.parse_invoice_form(request.form)
-        pdf = render_invoice(inp.to_invoice_data(), _load_sender())
+        references = archive.printed_references(inp.einvoice.to_payload()) if inp.einvoice else ()
+        pdf = render_invoice(inp.to_invoice_data(), _load_sender(), references=references)
     except (archive.ArchiveError, LayoutOverflowError) as e:
         return Response(f"Vorschau nicht möglich: {e}", status=400, mimetype="text/plain")
     return Response(pdf, mimetype="application/pdf",
@@ -659,6 +660,21 @@ def invoice_pdf(invoice_id: int):
         abort(404, "PDF fehlt im Archiv.")
     return send_file(path, mimetype="application/pdf", as_attachment=not request.args.get("inline"),
                      download_name=Path(row["pdf_path"]).name)
+
+
+@bp.get("/invoices/<int:invoice_id>/xml")
+@auth.login_required
+def invoice_xml(invoice_id: int):
+    """The archived XML of an e-invoice, the bytes as written when it was issued (never rebuilt).
+    For an XRechnung this file is the invoice the public buyer receives."""
+    row = _get_invoice(invoice_id)
+    if not row["xml_path"]:
+        abort(404, "Diese Rechnung ist keine E-Rechnung.")
+    path = settings().archive_dir / row["xml_path"]
+    if not path.is_file():
+        abort(404, "XML fehlt im Archiv.")
+    return send_file(path, mimetype="application/xml", as_attachment=True,
+                     download_name=Path(row["xml_path"]).name)
 
 
 @bp.post("/invoices/<int:invoice_id>/status")

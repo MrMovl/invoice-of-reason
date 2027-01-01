@@ -28,6 +28,12 @@ def enabled(monkeypatch):
 
 
 @pytest.fixture
+def disabled(monkeypatch):
+    """The switch turned off again (einvoice_out.ISSUING_ENABLED), e.g. after a validator finding."""
+    monkeypatch.setattr(einvoice_out, "ISSUING_ENABLED", False)
+
+
+@pytest.fixture
 def store(env):
     s = load_settings()
     conn = db.connect(s.db_path)
@@ -260,8 +266,12 @@ def test_build_refuses_characters_xml_cannot_carry():
 
 # ── Form validation ───────────────────────────────────────────────────────
 
-def test_issuing_is_off_until_the_hybrid_pdf_is_archived():
-    assert einvoice_out.ISSUING_ENABLED is False
+def test_issuing_is_on():
+    # Build step 2 archives the XML and the hybrid PDF (test_einvoice_pdf.py).
+    assert einvoice_out.ISSUING_ENABLED is True
+
+
+def test_switched_off_the_form_refuses_an_einvoice(disabled):
     with pytest.raises(archive.ArchiveError, match="noch nicht erzeugt"):
         archive.parse_invoice_form(invoice_form(**einvoice_form()))
     # Without the checkbox the e-invoice fields are ignored.
@@ -274,11 +284,12 @@ def test_issue_and_cancel_refuse_e_invoices_while_switched_off(store, monkeypatc
         m.setattr(einvoice_out, "ISSUING_ENABLED", True)
         inp = archive.parse_invoice_form(invoice_form(**einvoice_form()))
         inv = issue(s, conn, number="2026-001", **einvoice_form())
+    monkeypatch.setattr(einvoice_out, "ISSUING_ENABLED", False)
     assert inp.einvoice is not None
     with pytest.raises(archive.ArchiveError, match="noch nicht erzeugt"):
         archive.issue_invoice(conn, s.archive_dir, replace(inp, number="2026-002"), load_sender(s.sender_file),
                               s.retention_years)
-    with pytest.raises(archive.ArchiveError, match="derzeit nicht erzeugt"):
+    with pytest.raises(archive.ArchiveError, match="sobald es nach Behebung des Fehlers wieder eingeschaltet ist"):
         archive.cancel_invoice(conn, s.archive_dir, inv, "Grund", load_sender(s.sender_file), s.retention_years,
                                issue_date=date(2026, 9, 20))
     assert conn.execute("SELECT COUNT(*) FROM invoices").fetchone()[0] == 1
@@ -288,9 +299,9 @@ def test_issue_and_cancel_refuse_e_invoices_while_switched_off(store, monkeypatc
 @pytest.mark.parametrize("fields, message", [
     ({"buyer_country": "XX"}, "Land des Kunden: „XX“ ist kein Ländercode"),
     ({"leitweg_id": "04011000-12345-34"}, "Prüfziffer stimmt nicht"),
-    ({"leitweg_id": "04011000-76"}, "Prüfziffer stimmt nicht"),
+    ({"leitweg_id": "04011000-76"}, "trotzdem verwenden"),  # without Feinadressierung: a warning
     ({"leitweg_id": "Bestellung 4711"}, "keine gültige Leitweg-ID"),
-    ({"order_reference": "x" * 101}, "zu lang"),
+    ({"order_reference": "x" * 71}, "zu lang"),
     ({"order_reference": "PO\x01"}, "unzulässige Steuerzeichen"),
     ({"leitweg_id": LEITWEG}, "XRechnung ist die E-Mail-Adresse des Kunden nötig"),
     ({"leitweg_id": LEITWEG, "buyer_email": "keine-adresse"}, "keine gültige E-Mail-Adresse"),
@@ -352,7 +363,7 @@ def test_sender_data_is_checked_when_issuing(store, enabled):
     assert conn.execute("SELECT COUNT(*) FROM invoices").fetchone()[0] == 1
 
 
-def test_web_form_hides_the_fields_while_issuing_is_off(logged_in):
+def test_web_form_hides_the_fields_while_issuing_is_off(logged_in, disabled):
     assert 'name="einvoice"' not in logged_in.get("/invoices/new").get_data(as_text=True)
 
 
@@ -487,14 +498,19 @@ def test_missing_trigger_is_restored_with_the_einvoice_column(store):
     definition, which covers `einvoice`, and the restore is logged."""
     s, conn = store
     inv = issue(s, conn)
+    # The e-invoice mark only goes together with an archived XML (CHECK of migration 16).
+    claim = ("UPDATE invoices SET einvoice = 'en16931', xml_path = 'x.xml', xml_sha256 = 'h', xml_size = 1 "
+             "WHERE id = ?")
     with conn:
         conn.execute("DROP TRIGGER invoices_immutable")
-    conn.execute("UPDATE invoices SET einvoice = 'en16931' WHERE id = ?", (inv,))
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        conn.execute("UPDATE invoices SET einvoice = 'en16931' WHERE id = ?", (inv,))
+    conn.execute(claim, (inv,))
     conn.rollback()
     db.init_db(conn)
     sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'invoices_immutable'").fetchone()[0]
-    assert "einvoice" in sql
+    assert "einvoice" in sql and "xml_path" in sql and "xml_sha256" in sql
     with pytest.raises(sqlite3.DatabaseError, match="immutable"):
-        conn.execute("UPDATE invoices SET einvoice = 'en16931' WHERE id = ?", (inv,))
+        conn.execute(claim, (inv,))
     assert conn.execute("SELECT detail FROM system_events WHERE action = 'trigger_missing'").fetchone()[0] == (
         "invoices_immutable")

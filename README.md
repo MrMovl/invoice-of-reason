@@ -235,4 +235,5 @@ deploy for a fix, rerun the Security workflow to confirm.
 ## License
 
 Code: MIT. Fonts in `src/invoices/fonts` (PDF) and `src/invoices/static/fonts` (web UI): SIL Open Font
-License (see the OFL files there).
+License (see the OFL files there). `src/invoices/icc/sRGB.icc` (output intent of e-invoice PDFs):
+colord's sRGB profile from Debian colord-data, CC0-1.0 (see `LICENSE-sRGB.txt` there).

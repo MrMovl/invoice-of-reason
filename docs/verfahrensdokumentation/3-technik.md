@@ -13,6 +13,7 @@ nummerierte Migrationen `MIGRATIONS`).
 | `archive.py` | Rechnungen: Nummernkreis, Erstellen, Status, Notizen, Prüfsummen |
 | `quotes.py` | Angebote: eigener Nummernkreis, Erstellen, Status, Notizen, Prüfsummen |
 | `pdf.py` | Erzeugung des Rechnungs-PDF, auch für Stornorechnungen und Angebote |
+| `einvoice_out.py`, `pdfa.py`, `icc/` | Ausgehende E-Rechnung: XML (CII nach EN 16931 / XRechnung) und hybride PDF/A-3b mit eingebetteter XML und sRGB-Profil (3.6) |
 | `expenses.py` | Belege: Hochladen, Prüfen, Änderungsprotokoll, Summen |
 | `extract.py`, `einvoice.py` | Wertevorschläge aus PDF-Text, XRechnung/UBL/CII und ZUGFeRD |
 | `db.py`, `chain.py` | Schema, Migrationen, Protokolle, Hash-Kette und deren Prüfung |
@@ -38,7 +39,9 @@ Alle Zeitstempel (`created_at`, `updated_at`, `at`) sind UTC im Format ISO 8601
 | `kind` | leer = Ausgangsrechnung, `cancellation` = Stornorechnung (2.3) | nein |
 | `cancels_invoice_id` | bei einer Stornorechnung die `id` der stornierten Rechnung, sonst leer; genau eine Stornorechnung je Rechnung (eindeutiger Index) | nein |
 | `from_quote_id` | bei einer Rechnung aus einem angenommenen Angebot (2.12) die `id` des Angebots in `quotes`, sonst leer. Nur bei Ausgangsrechnungen, nur auf ein angenommenes Angebot und nur für denselben Kunden (Trigger `invoices_quote_reference`, Kunde im Programm geprüft). Je Angebot höchstens eine nicht stornierte Rechnung: eine neue oder wieder geöffnete nur, wenn alle anderen storniert sind (Trigger `invoices_quote_single`, `invoices_quote_single_reopen`); das Angebot bleibt solange `accepted` (Trigger `quotes_invoiced_stay_accepted`) | nein |
-| `einvoice` | leer = keine E-Rechnung; `en16931` = E-Rechnung nach ZUGFeRD/Factur-X (Profil EN 16931), `xrechnung` = XRechnung. Beim Erstellen gesetzt, zusammen mit den Daten der E-Rechnung (Land, Leitweg-ID, Bestellnummer, E-Mail des Kunden, Leistungszeitraum) in `payload_json` unter `einvoice`. Noch ausgeschaltet, bis die E-Rechnung mitarchiviert wird (docs/EINVOICE-ISSUE.md) | nein |
+| `einvoice` | leer = keine E-Rechnung; `en16931` = E-Rechnung nach ZUGFeRD/Factur-X (Profil EN 16931), `xrechnung` = XRechnung. Beim Erstellen gesetzt, zusammen mit den Daten der E-Rechnung (Land, Leitweg-ID, Bestellnummer, E-Mail des Kunden, Leistungszeitraum) in `payload_json` unter `einvoice`. Nur zusammen mit `xml_path` (CHECK): keine E-Rechnung ohne archivierte XML (docs/EINVOICE-ISSUE.md) | nein |
+| `xml_path` | bei einer E-Rechnung der Pfad der archivierten XML unter `data/archive/`, neben der PDF (gleicher Name, Endung `.xml`), sonst leer; eindeutig | nein |
+| `xml_sha256`, `xml_size` | Prüfsumme und Größe der XML, nur bei einer E-Rechnung | nein |
 | `number` | Rechnungsnummer, eindeutig, Schema `JJJJ-NNN` | nein |
 | `issue_date` | Rechnungsdatum | nein |
 | `service_date` | Leistungsdatum/-zeitraum wie gedruckt (`16.09.2026` oder `01.09.2026 bis 15.09.2026`) | nein |
@@ -124,8 +127,9 @@ Ein Trigger verhindert das Löschen, ein weiterer jede Änderung der mit „nein
 | `hash` | Glied der Hash-Kette (3.4) |
 | `state_hash` | Hash des Datensatzes nach dieser Änderung (3.4) |
 
-Aktionen `events`: `created` erstellt (Detail: `sha256=<PDF-Prüfsumme>`, ggf. Grund für abweichende
-Nummer; bei einer Stornorechnung Verweis auf die stornierte Rechnung und Grund; bei einer Rechnung
+Aktionen `events`: `created` erstellt (Detail: `sha256=<PDF-Prüfsumme>`, bei einer E-Rechnung
+auch `xml_sha256=<XML-Prüfsumme>`, ggf. Grund für abweichende Nummer, bei einer bewusst übernommenen
+Leitweg-ID ohne passende Prüfziffer dieser Hinweis; bei einer Stornorechnung Verweis auf die stornierte Rechnung und Grund; bei einer Rechnung
 aus einem Angebot „Aus Angebot <Nummer>“, bei abweichender Summe mit Angebots- und Rechnungssumme,
 bei abweichender Anschrift mit beiden Anschriften), `imported` übernommen (Detail: Prüfsumme, Grund, Originaldatei, ggf. Abweichung vom
 Nummernkreis und bestätigte Hinweise), `status:open`, `status:paid`, `status:cancelled` Statusänderung,
@@ -306,6 +310,7 @@ mit ihr geprüft.
 | `trigger_missing` | beim Start fehlende Schutz-Trigger (werden wiederhergestellt; der Eintrag bleibt als Hinweis auf einen Eingriff) |
 | `year_locked` | `<Jahr> abgeschlossen` bzw. `erneut abgeschlossen`, Grund, ggf. Abgabedatum der EÜR |
 | `year_unlocked` | `<Jahr> wieder geöffnet`, Grund |
+| `archive_orphan` | Archivdateien ohne Rechnung (nach einem Abbruch zwischen Schreiben und Speichern) nach `archive/.orphans/` verschoben: alter Pfad, neuer Pfad, SHA-256 (Teil 4.5) |
 
 ### control_runs – Kontrollprotokoll
 
@@ -318,9 +323,12 @@ Fehler), `app_version`, `hash`. Siehe Teil 5.
    Rechnungen, Angeboten und Belegen und jede Änderung oder Löschung in den Protokolltabellen ab.
 2. **Archivdateien** werden exklusiv neu angelegt (bestehende Dateien können nicht überschrieben
    werden), auf Datenträger geschrieben (fsync) und schreibgeschützt (0444). Datensatz und Datei
-   werden gemeinsam gespeichert; scheitert eins, wird beides verworfen.
+   werden gemeinsam gespeichert; scheitert eins, wird beides verworfen. Bei einer E-Rechnung
+   gehören PDF und XML zu diesem einen Vorgang: beide Dateien oder keine.
 3. **Prüfsummen:** SHA-256 jeder Datei steht unveränderbar im Datensatz und wird bei jeder Anzeige,
-   jeder Sicherung und jeder Prüfung verglichen.
+   jeder Sicherung und jeder Prüfung verglichen. Bei einer E-Rechnung gilt das für die PDF und die XML
+   getrennt (`pdf_sha256`, `xml_sha256`); eine veränderte oder fehlende XML meldet die Prüfung als
+   „E-Rechnung (XML): Prüfsumme stimmt nicht“ bzw. „XML fehlt“.
 4. **Änderungsprotokoll:** Jede Änderung eines änderbaren Feldes erzeugt im selben
    Datenbankvorgang einen Verlaufseintrag mit altem und neuem Wert. Texte werden vollständig
    protokolliert.
@@ -400,7 +408,22 @@ Maßgeblich sind die GoBD in der Fassung vom 14.07.2025.
   nie neu.
 - Eingangsbelege: im Empfangsformat, byteweise unverändert (Rz. 131). Keine Konvertierung, keine
   Bildbearbeitung, keine OCR.
-- E-Rechnungen: XML-Dateien bleiben XML; ZUGFeRD-/Factur-X-PDFs werden vollständig mit der
+- Ausgehende E-Rechnungen (2.1): Format UN/CEFACT CII D16B nach EN 16931, Profil ZUGFeRD 2.x /
+  Factur-X 1.0 „EN 16931“ (Kennung `urn:cen.eu:en16931:2017`) oder XRechnung 3.0 (Kennung
+  `urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0`). Die PDF ist PDF/A-3b mit
+  eingebetteter XML (`/AFRelationship /Alternative`, wie es die ZUGFeRD-Spezifikation für
+  Deutschland verlangt), XMP-Metadaten mit Factur-X-Erweiterungsschema und sRGB-Ausgabeprofil;
+  erzeugt mit reportlab und nachbearbeitet mit pikepdf (qpdf), reproduzierbar (gleiche Eingabe,
+  gleiche Bytes). Archiviert werden die hybride PDF (`pdf_path`) und die XML als eigene Datei
+  (`xml_path`), beide mit SHA-256 im Datensatz, schreibgeschützt und in Prüfung, Sicherung,
+  Wiederherstellungstest und Export enthalten. Die XML ist die Rechnung im Sinne der GoBD
+  (Rz. 118 ff.); die eigene Datei macht sie ohne PDF-Werkzeug prüf- und auswertbar. Bei einer
+  XRechnung ist sie das Dokument, das der Auftraggeber erhält; die PDF ist dann die lesbare
+  Fassung mit derselben XML. Beide werden nie neu erzeugt. Ob die Erzeugung aus den Daten noch
+  dieselben Bytes liefert, prüfen die Tests (`einvoice_out.from_payload`), nicht die Archivprüfung.
+  Geprüft mit dem KoSIT-Validator 1.6.3 (XRechnung-Konfiguration 2026-08-31), Mustang 2.27.0 und
+  veraPDF 1.30.4 (PDF/A-3b).
+- Empfangene E-Rechnungen: XML-Dateien bleiben XML; ZUGFeRD-/Factur-X-PDFs werden vollständig mit der
   eingebetteten XML-Datei aufbewahrt. Nach Rz. 119 und 131 genügt bei E-Rechnungen die
   Aufbewahrung des strukturierten Teils; der menschenlesbare Teil einer hybriden Rechnung ist nur
   aufzubewahren, wenn er zusätzliche oder abweichende steuerlich bedeutsame Informationen enthält
@@ -452,6 +475,7 @@ ausgeführter Migrationen. Migrationen ändern nur Struktur oder Format, nie Inh
 | 13 | Tabelle `login_events` (Anmeldeprotokoll) mit Anfüge-Triggern, Teil der Hash-Kette, Index auf `at`. Nur eine neue Tabelle: kein bestehender Datensatz, Hash, `state_hash` oder Trigger ändert sich; `invoices verify` bleibt auf einer bestehenden Datenbank grün. `event` hat bewusst keinen CHECK, damit spätere Ereignisse (Prüferzugang) keinen Neuaufbau der Tabelle brauchen; das Programm schreibt nur die bekannten |
 | 14 | Tabellen `auditor_accounts` (Trigger gegen Ändern und Löschen) und `auditor_events` (Anfüge-Trigger, `auditor_events_final`, Teil der Hash-Kette mit `state_hash`), Index auf `account_id`. Nur neue Tabellen: kein bestehender Datensatz, Hash, `state_hash` oder Trigger ändert sich; `invoices verify` bleibt auf einer bestehenden Datenbank grün. Trigger-Prüfung, Wiederherstellung fehlender Trigger, Sicherungsmanifest und Wiederherstellungstest erfassen die neuen Trigger und die neue Kette wie alle anderen |
 | 15 | Spalte `einvoice` in `invoices` (Vorgabe leer, CHECK auf `''`, `en16931`, `xrechnung`: die kanonische Form lässt leere Werte weg, Hashes und `state_hash` bestehender Datensätze bleiben gültig); `invoices_immutable` mit der Spalte neu erstellt |
+| 16 | Spalten `xml_path`, `xml_sha256`, `xml_size` in `invoices` (Vorgabe NULL, die kanonische Form lässt NULL weg, Hashes und `state_hash` bestehender Datensätze bleiben gültig), CHECK: XML genau dann, wenn `einvoice` gesetzt ist (gegen die bestehenden Zeilen geprüft, keine ist eine E-Rechnung); eindeutiger Index auf `xml_path`; `invoices_immutable` mit den drei Spalten neu erstellt |
 
 ## 3.8 Zuordnung zur Anlage EÜR (Rz. 97)
 

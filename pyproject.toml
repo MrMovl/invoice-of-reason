@@ -13,6 +13,7 @@ dependencies = [
     "reportlab>=4.3,<6",
     "flask>=3.1,<4",
     "gunicorn>=23",
+    "pikepdf>=9.5,<10",
 ]
 
 [project.optional-dependencies]
@@ -25,7 +26,7 @@ invoices = "invoices.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-invoices = ["fonts/*", "templates/*.html", "static/*", "static/fonts/*", "*.dtd", "*.toml"]
+invoices = ["fonts/*", "icc/*", "templates/*.html", "static/*", "static/fonts/*", "*.dtd", "*.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

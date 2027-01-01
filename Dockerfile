@@ -2,10 +2,13 @@
 # PyPI has no armv7 wheels for Pillow (a reportlab dependency) and compiling it
 # under qemu is slow. The same image works on amd64 and arm64.
 # poppler-utils provides pdftotext, which reads amounts from uploaded expense PDFs.
+# python3-pikepdf (qpdf) turns an invoice PDF into a ZUGFeRD / Factur-X hybrid, PDF/A-3b with
+# the e-invoice XML embedded (pdfa.py).
 FROM debian:trixie-slim AS runtime
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 python3-reportlab python3-flask gunicorn poppler-utils \
+    python3-pikepdf \
  && rm -rf /var/lib/apt/lists/*
 
 RUN groupadd --gid 1000 app && useradd --uid 1000 --gid 1000 --no-create-home --shell /usr/sbin/nologin app

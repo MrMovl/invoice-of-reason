@@ -1,5 +1,5 @@
 """Backups: one self-contained tar.gz per run holding a consistent SQLite snapshot,
-every archived PDF, every uploaded expense document and a manifest with SHA-256 checksums.
+every archived PDF and e-invoice XML, every uploaded expense document and a manifest with SHA-256 checksums.
 
 The backup directory is meant to be picked up by whatever off-site mechanism is
 chosen later (rclone, restic, a USB disk, ...). See docs/BACKUP.md.
@@ -84,6 +84,7 @@ def _create_backup(settings: Settings) -> Path:
 
         files = {"invoices.sqlite3": snapshot}
         files.update(_tree("archive", settings.archive_dir, "*.pdf"))
+        files.update(_tree("archive", settings.archive_dir, "*.xml"))  # e-invoices
         files.update(_tree("expenses", settings.expenses_dir, "*"))
         files.update(_tree("dokumentation", settings.docs_dir, "*"))
         manifest = {
@@ -166,7 +167,8 @@ def restore_backup(path: Path, data_dir: Path) -> dict:
     with tarfile.open(path, "r:gz") as tar:
         members = [m for m in tar.getmembers() if m.isfile() and m.name != "manifest.json"]
         tar.extractall(data_dir, members=members, filter="data")
-    for p in (*(data_dir / "archive").rglob("*.pdf"), *(data_dir / "expenses").rglob("*")):
+    for p in (*(data_dir / "archive").rglob("*.pdf"), *(data_dir / "archive").rglob("*.xml"),
+              *(data_dir / "expenses").rglob("*")):
         if p.is_file():
             p.chmod(0o444)
     # Documents in dokumentation/ stay writable: they are edited by hand, and their history comes

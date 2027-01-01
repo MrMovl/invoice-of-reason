@@ -7,6 +7,7 @@
   <div class="actions">
     <a class="btn" href="{{ url_for('web.invoice_pdf', invoice_id=inv.id, inline=1) }}" target="_blank" rel="noopener">Ansehen</a>
     <a class="btn btn-primary" href="{{ url_for('web.invoice_pdf', invoice_id=inv.id) }}">PDF herunterladen</a>
+    {% if inv.xml_path %}<a class="btn" href="{{ url_for('web.invoice_xml', invoice_id=inv.id) }}">XML herunterladen</a>{% endif %}
     {% if not storno and not auditor %}<a class="btn" href="{{ url_for('web.invoice_new', **{'from': inv.id}) }}">Als Vorlage</a>{% endif %}
   </div>
 </div>
@@ -144,6 +145,10 @@
     <dl class="kv">
       <dt>Datei</dt><dd><code>{{ inv.pdf_path }}</code></dd>
       <dt>SHA-256</dt><dd><code class="hash">{{ inv.pdf_sha256 }}</code>{% if not problem %} <span class="badge badge-paid">geprüft</span>{% endif %}</dd>
+      {% if inv.xml_path %}
+      <dt>E-Rechnung (XML)</dt><dd><code>{{ inv.xml_path }}</code><br><span class="muted">{{ 'die XRechnung für den Auftraggeber, ' if inv.einvoice == 'xrechnung' }}auch in der PDF eingebettet ({{ 'xrechnung.xml' if inv.einvoice == 'xrechnung' else 'factur-x.xml' }})</span></dd>
+      <dt>SHA-256 (XML)</dt><dd><code class="hash">{{ inv.xml_sha256 }}</code>{% if not problem %} <span class="badge badge-paid">geprüft</span>{% endif %}</dd>
+      {% endif %}
       <dt>Herkunft</dt><dd>{{ 'Importiert' if inv.source == 'imported' else 'Erstellt' }} am {{ inv.created_at[:10]|de_date }}</dd>
       <dt>Aufbewahren mindestens bis</dt><dd>{{ inv.retain_until|de_date }}</dd>
     </dl>

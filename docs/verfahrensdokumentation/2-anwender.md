@@ -17,6 +17,29 @@ Beschriftungen im Programm.
    zu diesem Zeitpunkt gültigen Absenderdaten gespeichert. Ab jetzt sind Nummer, Daten, Kunde,
    Leistungen, Betrag und PDF unveränderbar.
 
+**E-Rechnung (freiwillig, docs/EINVOICE-ISSUE.md):** Als Kleinunternehmer besteht keine Pflicht,
+E-Rechnungen auszustellen (§ 34a Satz 4 UStDV); auf Wunsch des Kunden kann jede Rechnung eine sein.
+Dazu „E-Rechnung (ZUGFeRD) erzeugen“ ankreuzen, das Land des Kunden (Vorgabe DE) und optional seine
+Bestellnummer oder Referenz angeben. Für öffentliche Auftraggeber kommen unter „XRechnung“ die
+Leitweg-ID und die E-Mail-Adresse des Kunden hinzu; mit einer Leitweg-ID wird die Rechnung eine
+XRechnung, die auch eine Telefonnummer in den Absenderdaten braucht.
+
+- Das Programm erzeugt zur Rechnung die strukturierte Fassung als XML (UN/CEFACT CII nach EN 16931,
+  bei XRechnung mit den Regeln der XRechnung 3.0). Die PDF wird eine hybride ZUGFeRD-/Factur-X-PDF
+  (PDF/A-3b), die diese XML byteweise eingebettet enthält (`factur-x.xml`, bei XRechnung
+  `xrechnung.xml`). Leitweg-ID und Bestellnummer stehen in der XML und auf der PDF.
+- Archiviert werden beide Dateien: die PDF wie jede Rechnung und die XML als eigene Datei daneben,
+  jede mit Prüfsumme und unveränderbar. Die Detailseite zeigt beide mit Prüfsumme, „XML
+  herunterladen“ liefert die archivierte XML. Einem Kunden mit ZUGFeRD genügt die PDF; einem
+  öffentlichen Auftraggeber wird die XML (XRechnung) übermittelt, etwa über dessen Portal.
+- Eine Leitweg-ID wird auf ihren Aufbau und ihre Prüfziffer geprüft. Bei einer Leitweg-ID ohne
+  Feinadressierung (zweiteilig, z. B. `04011000-45`) gibt eine abweichende Prüfziffer nur eine
+  Warnung: Stimmt die Angabe des Auftraggebers, wird sie mit „Leitweg-ID trotzdem verwenden“
+  übernommen, und der Verlauf hält das fest. Eine dreiteilige Leitweg-ID mit falscher Prüfziffer
+  wird abgelehnt.
+- Die E-Rechnung ist Teil der Rechnung: Sie wird beim Erstellen einmal erzeugt und nie neu erzeugt.
+  Anzeige, Download, Prüfung, Sicherung und Export verwenden immer die archivierten Dateien.
+
 **Mehrere Positionen:** Jede Position wird mit Titel, Beschreibung und eigenem Betrag gedruckt,
 darunter der Gesamtbetrag. Passen die Positionen nicht auf eine Seite, läuft die Rechnung auf
 weiteren Seiten weiter; jede trägt oben Rechnungsnummer und Seitenzahl und wiederholt die
@@ -85,6 +108,9 @@ bekommt den Status „Storniert“, der Grund steht im Verlauf, es entsteht kein
   Kleinunternehmerregelung wie die ursprüngliche Rechnung.
 - Es wird wie eine Rechnung unveränderbar archiviert (Prüfsumme, Verlauf); beide Dokumente sind in
   beide Richtungen verlinkt, im Verlauf und in der Übersicht.
+- War die Rechnung eine E-Rechnung (2.1), ist die Stornorechnung auch eine: derselbe Typ (ZUGFeRD
+  oder XRechnung), dieselben Angaben zum Kunden, in der XML als Rechnungskorrektur (Typ 384) mit
+  Verweis auf Nummer und Datum der Rechnung, archiviert als hybride PDF und XML wie die Rechnung.
 - Die ursprüngliche Rechnung erhält den Status „Storniert“ und behält Zahlungsdatum und
   Zahlungsart, falls sie bezahlt war. Ihr Status kann danach nicht mehr geändert werden.
 - War die Rechnung **nicht** bezahlt, steht auf der Stornorechnung „Keine Erstattung“ und im PDF,
@@ -494,7 +520,7 @@ aktiv.
 „Prüferzugang (nur lesen), gültig bis …“ mit den Prüfungsjahren. Er sieht:
 
 - das Archiv mit Rechnungen und Stornorechnungen, mit Filtern, Suche, Summen und Lückenanalyse,
-  die Detailseiten mit Verlauf und die PDFs,
+  die Detailseiten mit Verlauf und die PDFs, bei E-Rechnungen auch die archivierte XML,
 - die Angebote mit Verlauf und PDFs,
 - die Ausgaben mit Filtern und Summen, die Belege mit Buchungsdaten (gesperrte Felder), Verlauf
   und Originaldatei, bei E-Rechnungen die lesbare Ansicht,

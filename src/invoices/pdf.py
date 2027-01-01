@@ -205,6 +205,22 @@ def register_fonts() -> None:
     _fonts_registered = True
 
 
+REFERENCE_WIDTH = CW - 73 * mm  # value column of a meta row
+
+
+def reference_size(label: str, value: str) -> float:
+    """The font size (8 down to 6 pt) at which a reference row's value fits its column, measured
+    with the font the PDF uses. Raises LayoutOverflowError if it does not fit even at 6 pt; the
+    invoice form calls this too, so a too long reference is refused when it is entered."""
+    register_fonts()
+    size = 8
+    while pdfmetrics.stringWidth(value, "Poppins", size) > REFERENCE_WIDTH and size > 6:
+        size -= 0.5
+    if pdfmetrics.stringWidth(value, "Poppins", size) > REFERENCE_WIDTH:
+        raise LayoutOverflowError(f"{label} ist zu lang für eine Zeile der Rechnung.")
+    return size
+
+
 # ── Helper: wave lines ─────────────────────────────────────────────────────
 def draw_waves(c, x, y, width, n=3, amp=1.8, wl=22 * mm, gap=3.5):
     c.saveState()
@@ -370,9 +386,11 @@ def _closing_height(r: Rhythm, note_extra: float, short: bool) -> float:
 
 
 def render_invoice(data: InvoiceData, sender: Sender, cancellation: Cancellation | None = None,
-                   quote: Quote | None = None) -> bytes:
+                   quote: Quote | None = None, references: tuple[tuple[str, str], ...] = ()) -> bytes:
     """Render the invoice, with `cancellation` its Stornorechnung or with `quote` an Angebot, and
-    return the PDF bytes."""
+    return the PDF bytes. `references` are further (label, value) rows of the table below the
+    title, e.g. the Leitweg-ID of an e-invoice, so the PDF carries the same references as its XML;
+    without them the layout is unchanged."""
     if cancellation and quote:
         raise ValueError("A document is either a cancellation or a quote.")
     register_fonts()
@@ -489,6 +507,7 @@ def render_invoice(data: InvoiceData, sender: Sender, cancellation: Cancellation
                 False,
             ),
         ]
+    meta_rows += [(label, value, (len(meta_rows) + i) % 2 == 0) for i, (label, value) in enumerate(references)]
     row_h = r.meta_row
     for label, value, shaded in meta_rows:
         if shaded:
@@ -500,7 +519,12 @@ def render_invoice(data: InvoiceData, sender: Sender, cancellation: Cancellation
         c.setFillColor(TEAL)
         font = "Poppins-Bold" if label in ("Rechnungsnummer", "Stornorechnungsnummer", "Angebotsnummer") \
             else "Poppins"
-        c.setFont(font, 8)
+        size = 8
+        if (label, value) in references:
+            # A long customer reference is set smaller to fit its row. The other rows are left
+            # exactly as they always were.
+            size = reference_size(label, value)
+        c.setFont(font, size)
         c.drawString(LM + 70 * mm, cur - 4.5 * mm, value)
         cur -= row_h
 

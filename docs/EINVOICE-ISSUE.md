@@ -1,7 +1,8 @@
 # Issuing e-invoices (spike for docs/GOBD.md #15)
 
-Status: **build step 1 of 3 done** (XML builder and data, see "Build steps"); issuing is still
-switched off (`einvoice_out.ISSUING_ENABLED`) until step 2 archives the hybrid PDF. The spike's
+Status: **build steps 1 and 2 of 3 done** (XML builder and data; hybrid PDF, archive and
+Storno, see "Build steps"); issuing is switched on (`einvoice_out.ISSUING_ENABLED = True`). Step 3
+(validators in CI) is open. The spike's
 prototype code (`cii.py`, `pdfa.py`, `validate.sh`) is on the branch `spike/einvoice-issue`
 (commit 9da7011), not in main. As of 2027-01-01.
 
@@ -129,9 +130,23 @@ ICC profile: `sRGB.icc` from Debian `colord-data` (16 KB, CC0-1.0, `data/profile
 copyright file). **Vendor the file** into `src/invoices/` next to the fonts rather than installing
 the package, so the PDF bytes do not depend on a package version.
 
-Archive: the hybrid PDF is the archived document (write-once, SHA-256 as today). It contains the
-XML byte for byte, and the GoBD treat the XML as the invoice (Rz. 118 ff.). Optionally also store
-the XML as its own archive file for the export; that is a decision for build step 2.
+Archive (decided in step 2): **both profiles archive two files**, the hybrid PDF (`pdf_path`)
+and the XML as its own write-once file next to it (`xml_path`, same name with `.xml`), each with
+its SHA-256 in the row and in the `created` event, written in the same transaction as today's PDF.
+The GoBD treat the XML as the invoice (Rz. 118 ff.), and for an XRechnung the XML alone is what the
+public buyer receives (usually through its portal); the PDF is then only the readable copy, with
+`xrechnung.xml` embedded. Keeping the XML as its own file costs a few KB and makes the record
+checkable and exportable without a PDF tool, and the download hands out exactly the archived
+bytes. Keeping the PDF for an XRechnung as well covers Rz. 119 (a readable part with additional
+content, here the printed Leitweg-ID and order number, is to be kept) and costs nothing extra,
+since the PDF is made anyway. The two are the same XML byte for byte; `tests/test_einvoice_pdf.py`
+checks that.
+
+AFRelationship: **Alternative**. Factur-X 1.07.2 / ZUGFeRD 2.3.2, section 6.2.2 allows only
+`Alternative` in Germany for BASIC, EN 16931, EXTENDED and XRECHNUNG (the PDF is a visual
+representation of the same legal content); `Data` is for MINIMUM and BASIC WL, which are not
+invoices in Germany. The step 2 brief's "Data for EN 16931" was checked against this and not
+followed.
 
 ## Validation
 
@@ -142,6 +157,7 @@ the XML as its own archive file for the export; that is a decision for build ste
 | invoice, XRechnung, today's data only | reject: BR-DE-15, BR-DE-6, PEPPOL-EN16931-R010 (expected) | invalid | |
 | Storno 384 / 381, both profiles | **accept** | valid | |
 | hybrid PDF, reportlab and pikepdf, both profiles, and Storno 384 | | valid (PDF/A-3b and XML) | **PASS 3b** |
+| step 2, from the app (`test_sample_documents_for_the_validators`): invoice and Storno, EN 16931 and XRechnung, PDF and XML (8 files) | **accept** (both XRechnung XML) | valid, 0 warnings (all 8) | **PASS 3b** (all 4 PDFs) |
 
 Before the BT-29 fix, every file failed with BR-CO-26, so the validators do catch semantic errors.
 
@@ -175,10 +191,12 @@ a newer KoSIT configuration or Mustang release exists.
    Kleinunternehmer gemäß § 19 UStG") and the printed § 34a note as BT-22. Is the slightly
    different wording between the PDF and the XML acceptable, or should BT-120 repeat the printed
    sentence?
-4. For a hybrid the XML is the invoice. Is archiving the hybrid PDF, which contains the XML byte for
-   byte, enough, or should the XML also be kept as its own file?
+4. ~~For a hybrid the XML is the invoice. Is archiving the hybrid PDF enough?~~ Settled in step 2
+   by keeping both (see "Archive"); only a confirmation is needed.
 5. Does offering e-invoices change anything in the Verfahrensdokumentation beyond describing the
    format and the validation?
+6. A Leitweg-ID without Feinadressierung whose check digits do not match is accepted after an
+   explicit confirmation (see step 2). Is that acceptable, or should the user ask the buyer first?
 
 ## Build steps
 
@@ -227,11 +245,49 @@ Weights sum to 100. The turn counts are rough estimates for one agent each.
    only a test that the builder still agrees. The Leitweg-ID and the order number are in the XML
    only; step 2 should decide whether the PDF prints them too, so both representations carry the
    same references.
-2. **Hybrid PDF and Storno (35, about 100 turns).** Add python3-pikepdf to the Dockerfile and
-   pyproject, vendor `sRGB.icc`, add `attach_pikepdf` in `pdf.py` and use it in
-   `archive.create_invoice` when opted in. A Stornorechnung of an e-invoice becomes an e-invoice
-   (384 + BG-3). Show the e-invoice in the detail view, export and auditor index. Update
-   Verfahrensdokumentation part 3 and GOBD.md #15.
+2. **Hybrid PDF, archive and Storno (35, about 140 turns). Done.** `python3-pikepdf` in the
+   Dockerfile runtime stage (the test stage inherits it) and pyproject; `sRGB.icc` vendored in
+   `src/invoices/icc/` with its CC0 note. `src/invoices/pdfa.py` (`make_hybrid`, `attached_xml`)
+   post-processes the reportlab PDF: XMP (PDF/A-3b, Factur-X fields and extension schema, values
+   taken from the Info dictionary), sRGB output intent, the XML with `/AFRelationship
+   /Alternative`, in `/Names/EmbeddedFiles` and `/AF`; saved with `deterministic_id` and without
+   object streams, so the same input gives the same bytes. No global state is touched (gunicorn
+   threads). Plain PDFs are unchanged; the pinned hashes in `tests/test_pdf.py` still pass.
+   The PDF prints the Leitweg-ID and the order number as extra rows in the meta block (only when
+   present, so plain PDFs keep their bytes); a long value shrinks to 6 pt and is otherwise refused
+   with `LayoutOverflowError`, so both halves of the hybrid carry the same references.
+   Migration 16 adds `invoices.xml_path`, `xml_sha256`, `xml_size` with CHECKs (an XML exactly when
+   `einvoice` is set), a unique index and the columns in `invoices_immutable`. `archive._record`
+   writes the PDF and the XML write-once in one transaction and removes both files on failure.
+   The XML is built from the recorded payload (`from_payload` after a JSON round trip), so it
+   equals what a later rebuild gives. A Stornorechnung of an e-invoice is an e-invoice of the same
+   profile (384 + BG-3), archived the same way. `invoices verify`, the backup (hash check,
+   `archive/**.xml` in tar and manifest), `restore-test` and the Z3 export (file, CSV columns,
+   README, `index.xml`) include the XML and always use the archived bytes. New route
+   `/invoices/<id>/xml` for the owner and the auditor (in `AUDITOR_ENDPOINTS`, year scope applies,
+   404 for plain invoices); the detail page shows both files with hashes.
+   **Leitweg-ID check digits:** KoSIT "Leitweg-ID Format-Spezifikation" 2.0.2 (28.07.2021,
+   xeinkauf.de), section 2.4: ISO/IEC 7064 MOD 97-10 over Grob- and Feinadressierung without
+   hyphens, letters A=10 … Z=35. The implementation matches every three-part real example found
+   (e.g. Freiburg, Munich, Saarburg-Kell, and an NRW list of 3053 IDs, 0 mismatches). The spec has
+   no two-part example and none was found in the wild, so for a two-part ID a mismatch is a
+   warning the user can confirm ("Leitweg-ID trotzdem verwenden"); the confirmation is noted in
+   the `created` event. A three-part mismatch stays refused. Typographic hyphens (U+2010 to U+2014,
+   U+2212, as in some published lists) are read as `-`.
+   **Switching it off again** (`ISSUING_ENABLED = False`, e.g. after a bug in the XML) also
+   blocks the Stornorechnung of an existing e-invoice, on purpose: it must be an e-invoice too
+   (question 2), and a plain Storno of an e-invoice would be the wrong document. The refusal says
+   so; the remedy is to fix the bug and switch issuing back on, then cancel. A wrong e-invoice that
+   was not yet sent can still be cancelled without a document ("nicht versandt").
+   **Review fixes:** a failed write (e.g. `fsync`) removes its partial file, so a retry works; files
+   left by a crash between writing and commit, which no row refers to, are moved to
+   `archive/.orphans/` and logged (`archive_orphan`, Verfahrensdokumentation 4.5); any pikepdf or
+   qpdf failure becomes a form message; the order reference is limited to 70 characters and
+   measured with the PDF font when the form is parsed (the longest valid Leitweg-ID always fits),
+   so the renderer's `LayoutOverflowError` is only a backstop; `invoices verify` also compares the
+   XML embedded in the archived PDF with the archived XML.
+   **Known gap:** with 0 payment days the PDF prints "0 Tage netto" while BT-20 says "Sofort fällig";
+   changing the PDF text would change the bytes of plain PDFs, so it is left for a separate change.
 3. **CI validation (25, about 60 turns).** Generate samples from the real code paths (invoice,
    multi-position, period, Storno, both profiles), add the Java job with cached and checksummed
    jars, and document version bumps. Optionally run it locally from `deploy-check.sh`.
