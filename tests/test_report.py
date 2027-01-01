@@ -23,7 +23,7 @@ SENDER = {
     "email": "frieda@fiktiv.invalid",
     "website": "fiktiv.invalid",
     "tax_number": "99/999/99999",
-    "iban": "DE00 9999 9999 9999 9999 99",
+    "iban": "DE85 9999 9999 9999 9999 99",  # valid check digits, load_sender checks them
     "bic": "FIKTDEXX999",
     "account_holder": "Frieda Fiktiv Treuhand",
 }

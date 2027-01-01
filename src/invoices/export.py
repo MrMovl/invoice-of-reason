@@ -93,6 +93,7 @@ DESCRIPTIONS = {
     "kind": "Art des Dokuments: leer = Ausgangsrechnung, cancellation = Stornorechnung (negativer Betrag)",
     "cancels_invoice_id": "Bei einer Stornorechnung: Verweis auf invoices.id der stornierten Rechnung",
     "from_quote_id": "Bei einer Rechnung aus einem angenommenen Angebot: Verweis auf quotes.id; leer = ohne Angebot",
+    "einvoice": "E-Rechnung: leer = keine, en16931 = ZUGFeRD/Factur-X (EN 16931), xrechnung = XRechnung",
     "pdf_path": "Pfad der archivierten PDF im Ordner archive/",
     "pdf_sha256": "SHA-256-Prüfsumme der archivierten PDF",
     "pdf_size": "Dateigröße der PDF in Bytes",

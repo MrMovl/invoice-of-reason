@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
+from datetime import date
 
 import pytest
 
@@ -86,7 +87,8 @@ def test_year_filter_includes_matching_events_only(store):
         assert {r["invoice_id"] for r in read_csv(zf, "events")[1]} == {str(new)}
         assert [r["original_filename"] for r in read_csv(zf, "expenses")[1]] == ["a.png"]
         assert {r["expense_id"] for r in read_csv(zf, "expense_events")[1]} == {"1"}
-        assert read_csv(zf, "system_events")[1]  # never filtered
+        # The system log of the year only; this test writes it today.
+        assert bool(read_csv(zf, "system_events")[1]) == (date.today().year == 2026)
         docs = [n for n in zf.namelist() if n.startswith(("archive/", "expenses/"))]
         assert len(docs) == 2 and any("2026-001" in n for n in docs)
     with zipfile.ZipFile(export.create_export(s, "2025")) as zf:

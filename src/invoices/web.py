@@ -28,7 +28,7 @@ from flask import (
 )
 from markupsafe import Markup
 
-from . import (archive, auditors, auth, backup, chain, db, einvoice, euer, expenses, export, loginlog, quotes, system,
+from . import (archive, auditors, auth, backup, chain, db, einvoice, einvoice_out, euer, expenses, export, loginlog, quotes, system,
                turnover, yearlock)
 from .config import ConfigError, load_sender
 from .pdf import LayoutOverflowError, format_amount, format_date
@@ -151,6 +151,8 @@ def inject_globals():
         if session.get("user") else [],
         "auditor": auditor(),
         "audit_years": audit_years(),
+        "einvoice_enabled": einvoice_out.ISSUING_ENABLED,
+        "einvoice_profiles": einvoice_out.PROFILE_NAMES,
     }
 
 
@@ -497,6 +499,12 @@ def _new_form_defaults(conn) -> tuple[dict, list[dict]]:
             copied = archive.payload_items(src) or [{"title": src["title"], "description": src["description"]}]
             items = [{"title": i.get("title", ""), "description": i.get("description", ""), "amount": ""}
                      for i in copied]
+            # An e-invoice customer gets one again, with the same buyer data.
+            copied_einvoice = archive.payload_einvoice(src)
+            if src["einvoice"] and copied_einvoice and einvoice_out.ISSUING_ENABLED:
+                form["einvoice"] = "1"
+                for key in ("buyer_country", "leitweg_id", "buyer_email"):
+                    form[key] = copied_einvoice.get(key, "")
     quote_id = request.args.get("quote", type=int)
     if quote_id:
         src = conn.execute("SELECT * FROM quotes WHERE id = ?", (quote_id,)).fetchone()
@@ -615,7 +623,7 @@ def invoice_detail(invoice_id: int):
         "SELECT * FROM events WHERE invoice_id = ? ORDER BY id DESC", (invoice_id,)).fetchall()
     problem = archive.verify_invoice(settings().archive_dir, row)
     return render_template("detail.html", inv=row, events=events, problem=problem,
-                           items=archive.payload_items(row),
+                           items=archive.payload_items(row), einvoice=archive.payload_einvoice(row),
                            links={k: _number_only("invoices", v)
                                   for k, v in archive.cancellation_links(get_db(), invoice_id).items()},
                            source_quote=_source_quote(get_db(), {"from_quote": row["from_quote_id"]}),

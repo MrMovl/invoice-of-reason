@@ -109,6 +109,11 @@ class Sender:
     iban: str
     bic: str
     account_holder: str
+    # Optional, used by e-invoices only (einvoice_out.py). Defaults keep older sender files and
+    # the sender snapshots in payload_json valid.
+    country: str = "DE"   # ISO 3166-1 alpha-2 of the address, BT-40
+    phone: str = ""       # BT-42, required for XRechnung
+    vat_id: str = ""      # USt-IdNr, BT-31; without one the Steuernummer is the seller ID
 
     @property
     def address(self) -> str:

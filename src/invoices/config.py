@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
+import re
 import tomllib
-from dataclasses import dataclass, fields
+from dataclasses import MISSING, dataclass, fields
 from pathlib import Path
 
 from .pdf import Sender
@@ -76,8 +77,39 @@ def load_sender(path: Path) -> Sender:
         )
     with path.open("rb") as f:
         raw = tomllib.load(f).get("sender", {})
-    names = [f.name for f in fields(Sender)]
-    missing = [n for n in names if not str(raw.get(n, "")).strip()]
+    required = [f.name for f in fields(Sender) if f.default is MISSING]
+    missing = [n for n in required if not str(raw.get(n, "")).strip()]
     if missing:
         raise ConfigError(f"{path}: fehlende Felder in [sender]: {', '.join(missing)}")
-    return Sender(**{n: str(raw[n]).strip() for n in names})
+    values = {n: str(raw[n]).strip() for n in required}
+    values["iban"] = _iban(path, values["iban"])
+    values.update(_optional_sender_fields(path, raw))
+    return Sender(**values)
+
+
+def _iban(path: Path, raw: str) -> str:
+    """Upper-cased with the spacing kept as written (it is printed), checked with ISO 13616 MOD 97:
+    a typo in the IBAN would send the customer's payment nowhere."""
+    iban = " ".join(raw.split()).upper()
+    compact = iban.replace(" ", "")
+    if not re.fullmatch(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}", compact) or int(
+            "".join(str(int(c, 36)) for c in compact[4:] + compact[:4])) % 97 != 1:
+        raise ConfigError(f"{path}: iban = {raw!r} ist keine gültige IBAN (Prüfziffer oder Aufbau falsch).")
+    return iban
+
+
+def _optional_sender_fields(path: Path, raw: dict) -> dict:
+    """country, phone and vat_id: only e-invoices use them (docs/EINVOICE-ISSUE.md). Checked here
+    so a typo shows when the file is loaded, not in an e-invoice a customer rejects."""
+    from .einvoice_out import COUNTRIES, DE_VAT_ID_RE, PHONE_RE, VAT_ID_RE
+
+    country = " ".join(str(raw.get("country", "")).split()).upper() or "DE"
+    if country not in COUNTRIES:
+        raise ConfigError(f"{path}: country = {country!r} ist kein Ländercode nach ISO 3166 (z. B. \"DE\").")
+    phone = " ".join(str(raw.get("phone", "")).split())
+    if phone and not PHONE_RE.fullmatch(phone):
+        raise ConfigError(f"{path}: phone = {phone!r} ist keine gültige Telefonnummer (z. B. \"+49 30 1234567\").")
+    vat_id = "".join(str(raw.get("vat_id", "")).split()).upper()
+    if vat_id and not (DE_VAT_ID_RE if vat_id.startswith("DE") else VAT_ID_RE).fullmatch(vat_id):
+        raise ConfigError(f"{path}: vat_id = {vat_id!r} ist keine gültige USt-IdNr (z. B. \"DE123456789\").")
+    return {"country": country, "phone": phone, "vat_id": vat_id}

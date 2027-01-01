@@ -173,7 +173,7 @@ def test_cancellation_of_a_paid_invoice_keeps_the_receipt_and_opens_a_refund(sto
 def test_guards_around_cancelled_invoices(store):
     s, conn = store
     inv = issue(s, conn)
-    doc = cancel(s, conn, inv)
+    doc = cancel(s, conn, inv, issue_date=date(2026, 9, 20))
     with pytest.raises(archive.ArchiveError, match="bereits durch die Stornorechnung"):
         cancel(s, conn, inv)
     with pytest.raises(archive.ArchiveError, match="Stornorechnung kann nicht storniert"):
@@ -299,7 +299,9 @@ def test_web_creates_a_cancellation_and_links_both_ways(logged_in, csrf, app):
                                                     "csrf_token": csrf_from(page)})
     doc_url = created.headers["Location"]
     doc_page = logged_in.get(doc_url).get_data(as_text=True)
-    assert "Stornorechnung 2026-002" in doc_page and "Storno der Rechnung" in doc_page
+    # The web dates a Stornorechnung today, so its number runs in the current year.
+    number = "2026-002" if date.today().year == 2026 else f"{date.today().year}-001"
+    assert f"Stornorechnung {number}" in doc_page and "Storno der Rechnung" in doc_page
     assert "Erstattung offen" in doc_page and "Erstattung erfassen" in doc_page
     original = logged_in.get(url).get_data(as_text=True)
     assert "Storniert durch die Stornorechnung" in original and "Erstattung offen" in original
