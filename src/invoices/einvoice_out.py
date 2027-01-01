@@ -24,8 +24,9 @@ from decimal import Decimal
 
 from .pdf import SMALL_BUSINESS_NOTE, Cancellation, InvoiceData, LineItem, Sender, format_amount, format_date
 
-# Off until build step 2 archives the hybrid PDF with the XML. The `einvoice` column of an invoice
-# is immutable: a row marked as e-invoice must never exist without its XML in the archive.
+# Switched on with build step 2, which archives the XML and the hybrid PDF. The `einvoice` column
+# of an invoice is immutable and tied to its archived XML (migration 16), so a row can never claim
+# an e-invoice without it. Off refuses every new e-invoice (form, issue_invoice, cancel_invoice).
 ISSUING_ENABLED = False
 
 RSM = "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
@@ -148,10 +149,21 @@ def leitweg_check_digits(coarse: str, fine: str) -> int:
     return 98 - int(digits + "00") % 97
 
 
-def parse_leitweg_id(value: str | None) -> str:
+# Hyphens a copied Leitweg-ID may carry instead of "-" (some published lists use U+2010).
+_HYPHENS = str.maketrans({c: "-" for c in "\u2010\u2011\u2012\u2013\u2014\u2212"})
+
+
+def parse_leitweg_id(value: str | None, confirmed: bool = False) -> str:
     """A Leitweg-ID as the public buyer gives it, with or without Feinadressierung
-    (04011000-12345-03, 04011000-45), spaces removed, letters upper-cased, check digits verified."""
-    lid = "".join((value or "").split()).upper()
+    (04011000-12345-03, 04011000-45), spaces removed, hyphens unified, letters upper-cased,
+    check digits verified.
+
+    KoSIT Leitweg-ID Formatspezifikation 2.0.2 (28.07.2021), 2.4: the check digits are ISO/IEC
+    7064 MOD 97-10 over Grob- and Feinadressierung without hyphens. The rule is confirmed on real
+    published three-part IDs (Freiburg, München, NRW list); a wrong one is refused. For an ID
+    without Feinadressierung the spec gives no example and none was found published, so there a
+    mismatch is a warning the user can override (`confirmed`, see `leitweg_warning`)."""
+    lid = "".join((value or "").split()).upper().translate(_HYPHENS)
     if not lid:
         return ""
     m = LEITWEG_RE.fullmatch(lid)
@@ -159,9 +171,23 @@ def parse_leitweg_id(value: str | None) -> str:
         raise EInvoiceError(f"„{lid[:60]}“ ist keine gültige Leitweg-ID (Aufbau z. B. 04011000-12345-03). "
                             "Eine Bestellnummer gehört in „Bestellnummer / Referenz des Kunden“.")
     if leitweg_check_digits(m.group(1), m.group(2) or "") != int(m.group(3)):
-        raise EInvoiceError(f"Leitweg-ID „{lid}“: die Prüfziffer stimmt nicht. Bitte die Angabe des "
-                            "Auftraggebers prüfen.")
+        if m.group(2):
+            raise EInvoiceError(f"Leitweg-ID „{lid}“: die Prüfziffer stimmt nicht. Bitte die Angabe des "
+                                "Auftraggebers prüfen.")
+        if not confirmed:
+            raise EInvoiceError(f"{leitweg_warning(lid)} Bitte die Angabe des Auftraggebers prüfen. Stimmt "
+                                "sie so, „Leitweg-ID trotzdem verwenden“ ankreuzen.")
     return lid
+
+
+def leitweg_warning(lid: str) -> str | None:
+    """Why a Leitweg-ID without Feinadressierung is doubtful (its check digits do not match), or
+    None. Only ever true for an ID the user confirmed in the form."""
+    m = LEITWEG_RE.fullmatch(lid)
+    if m and not m.group(2) and leitweg_check_digits(m.group(1), "") != int(m.group(3)):
+        return (f"Leitweg-ID „{lid}“: die Prüfziffer passt nicht zur Berechnung nach der "
+                "Leitweg-ID-Formatspezifikation (ISO 7064 MOD 97-10).")
+    return None
 
 
 def parse_order_reference(value: str | None) -> str:
@@ -216,7 +242,7 @@ def parse_form(form, customer_city: str, service_from: date, service_to: date | 
     if not ISSUING_ENABLED:
         raise EInvoiceError("E-Rechnungen können noch nicht erzeugt werden.")
     country = parse_country(form.get("buyer_country"), "Land des Kunden")
-    leitweg_id = parse_leitweg_id(form.get("leitweg_id"))
+    leitweg_id = parse_leitweg_id(form.get("leitweg_id"), confirmed=bool(form.get("leitweg_confirm")))
     order_reference = parse_order_reference(form.get("order_reference"))
     profile = XRECHNUNG if leitweg_id else EN16931
     email = parse_email(form.get("buyer_email"), "E-Mail-Adresse des Kunden")

@@ -640,6 +640,35 @@ MIGRATIONS: list[tuple[str, str | Callable[[sqlite3.Connection], None]]] = [
         END;
         """,
     ),
+    (
+        "invoices: archived e-invoice XML",
+        # docs/EINVOICE-ISSUE.md, build step 2. An e-invoice archives its XML as its own file next
+        # to the hybrid PDF, write-once with SHA-256 like the PDF: for the buyer the XML is the
+        # invoice. NULL for every other invoice, so the canonical form (which omits NULL) and with
+        # it every existing record hash stays valid. The CHECK ties the XML to the `einvoice`
+        # column: no e-invoice without its XML, no XML on another invoice; SQLite tests it against
+        # the existing rows, none of which is an e-invoice. Identity fields, so the immutability
+        # trigger is recreated with them.
+        """
+        ALTER TABLE invoices ADD COLUMN xml_path TEXT
+            CHECK ((xml_path IS NULL) = (einvoice = ''));
+        ALTER TABLE invoices ADD COLUMN xml_sha256 TEXT
+            CHECK ((xml_sha256 IS NULL) = (xml_path IS NULL));
+        ALTER TABLE invoices ADD COLUMN xml_size INTEGER
+            CHECK ((xml_size IS NULL) = (xml_path IS NULL));
+        CREATE UNIQUE INDEX idx_invoices_xml_path ON invoices(xml_path);
+        DROP TRIGGER invoices_immutable;
+        CREATE TRIGGER invoices_immutable
+        BEFORE UPDATE OF number, issue_date, service_date, due_date, customer_name,
+            customer_street, customer_city, title, description, amount_cents, source,
+            pdf_path, pdf_sha256, pdf_size, payload_json, retain_until, created_at,
+            kind, cancels_invoice_id, from_quote_id, einvoice, xml_path, xml_sha256, xml_size
+        ON invoices
+        BEGIN
+            SELECT RAISE(ABORT, 'archived invoice fields are immutable');
+        END;
+        """,
+    ),
 ]
 
 

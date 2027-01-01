@@ -43,7 +43,7 @@
   <fieldset>
     <legend>E-Rechnung</legend>
     <label class="check span-2"><input type="checkbox" name="einvoice" value="1" {{ 'checked' if form.einvoice }}> E-Rechnung (ZUGFeRD) erzeugen</label>
-    <p class="hint span-2">Freiwillig: als Kleinunternehmer besteht keine Pflicht. Die PDF enthält dann zusätzlich die Rechnungsdaten als XML (EN 16931), lesbar für die Buchhaltung des Kunden. „PLZ und Ort“ des Kunden brauchen dafür eine Postleitzahl.</p>
+    <p class="hint span-2">Freiwillig: als Kleinunternehmer besteht keine Pflicht. Die PDF (PDF/A-3) enthält dann zusätzlich die Rechnungsdaten als XML (EN 16931), lesbar für die Buchhaltung des Kunden; die XML wird auch einzeln archiviert und kann heruntergeladen werden. Leitweg-ID und Bestellnummer stehen dann auch auf der PDF. „PLZ und Ort“ des Kunden brauchen dafür eine Postleitzahl.</p>
     <label>Land des Kunden <small>(ISO-Code)</small>
       <input name="buyer_country" value="{{ form.buyer_country or 'DE' }}" maxlength="2" pattern="[A-Za-z0-9]{2}" autocapitalize="characters">
     </label>
@@ -55,6 +55,7 @@
       <label>Leitweg-ID
         <input name="leitweg_id" value="{{ form.leitweg_id or '' }}" maxlength="60" placeholder="z. B. 04011000-12345-03">
       </label>
+      <label class="check span-2"><input type="checkbox" name="leitweg_confirm" value="1" {{ 'checked' if form.leitweg_confirm }}> Leitweg-ID trotzdem verwenden <small>(nur wenn eine Leitweg-ID ohne Feinadressierung als Prüfziffernfehler gemeldet wird, sie aber so vom Auftraggeber stammt)</small></label>
       <label>E-Mail-Adresse des Kunden
         <input name="buyer_email" type="email" value="{{ form.buyer_email or '' }}" maxlength="200">
       </label>

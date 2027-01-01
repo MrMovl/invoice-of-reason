@@ -1,0 +1,11 @@
+sRGB.icc: the sRGB IEC61966-2.1 ICC profile of colord, as shipped in Debian trixie's
+colord-data 1.4.7-3 (/usr/share/color/icc/colord/sRGB.icc).
+SHA-256 45c0bf5b473acc3c4400ebca0a54ce272262ced8cd6f3fe917fb3b07c47098a1
+
+Used as the PDF/A output intent of hybrid e-invoice PDFs (src/invoices/pdfa.py). Vendored rather
+than installed, so the bytes of an archived PDF never depend on a package version.
+
+License (debian/copyright of colord, "Files: data/profiles/*"):
+  Copyright: (c) 2012 Richard Hughes <richard@hughsie.com>
+  License: CC0-1.0
+  https://creativecommons.org/publicdomain/zero/1.0/

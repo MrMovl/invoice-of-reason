@@ -288,7 +288,7 @@ def test_issue_and_cancel_refuse_e_invoices_while_switched_off(store, monkeypatc
 @pytest.mark.parametrize("fields, message", [
     ({"buyer_country": "XX"}, "Land des Kunden: „XX“ ist kein Ländercode"),
     ({"leitweg_id": "04011000-12345-34"}, "Prüfziffer stimmt nicht"),
-    ({"leitweg_id": "04011000-76"}, "Prüfziffer stimmt nicht"),
+    ({"leitweg_id": "04011000-76"}, "trotzdem verwenden"),  # without Feinadressierung: a warning
     ({"leitweg_id": "Bestellung 4711"}, "keine gültige Leitweg-ID"),
     ({"order_reference": "x" * 101}, "zu lang"),
     ({"order_reference": "PO\x01"}, "unzulässige Steuerzeichen"),
@@ -487,14 +487,19 @@ def test_missing_trigger_is_restored_with_the_einvoice_column(store):
     definition, which covers `einvoice`, and the restore is logged."""
     s, conn = store
     inv = issue(s, conn)
+    # The e-invoice mark only goes together with an archived XML (CHECK of migration 16).
+    claim = ("UPDATE invoices SET einvoice = 'en16931', xml_path = 'x.xml', xml_sha256 = 'h', xml_size = 1 "
+             "WHERE id = ?")
     with conn:
         conn.execute("DROP TRIGGER invoices_immutable")
-    conn.execute("UPDATE invoices SET einvoice = 'en16931' WHERE id = ?", (inv,))
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        conn.execute("UPDATE invoices SET einvoice = 'en16931' WHERE id = ?", (inv,))
+    conn.execute(claim, (inv,))
     conn.rollback()
     db.init_db(conn)
     sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'invoices_immutable'").fetchone()[0]
-    assert "einvoice" in sql
+    assert "einvoice" in sql and "xml_path" in sql and "xml_sha256" in sql
     with pytest.raises(sqlite3.DatabaseError, match="immutable"):
-        conn.execute("UPDATE invoices SET einvoice = 'en16931' WHERE id = ?", (inv,))
+        conn.execute(claim, (inv,))
     assert conn.execute("SELECT detail FROM system_events WHERE action = 'trigger_missing'").fetchone()[0] == (
         "invoices_immutable")
