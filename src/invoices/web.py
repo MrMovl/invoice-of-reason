@@ -503,7 +503,7 @@ def _new_form_defaults(conn) -> tuple[dict, list[dict]]:
             copied_einvoice = archive.payload_einvoice(src)
             if src["einvoice"] and copied_einvoice and einvoice_out.ISSUING_ENABLED:
                 form["einvoice"] = "1"
-                for key in ("buyer_country", "buyer_reference", "buyer_email"):
+                for key in ("buyer_country", "leitweg_id", "buyer_email"):
                     form[key] = copied_einvoice.get(key, "")
     quote_id = request.args.get("quote", type=int)
     if quote_id:

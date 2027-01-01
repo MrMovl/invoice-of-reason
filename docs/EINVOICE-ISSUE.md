@@ -187,26 +187,46 @@ Weights sum to 100. The turn counts are rough estimates for one agent each.
 1. **XML builder and data (40, about 120 turns). Done.** `src/invoices/einvoice_out.py` (stdlib
    only) builds the CII from an invoice, the sender and `Options`, and rebuilds it byte for byte
    from a record's `payload_json` (`from_payload`). `Sender` has `country` (default DE), `phone` and
-   `vat_id`, optional and checked when `sender.toml` is loaded. The form has the opt-in checkbox,
-   the buyer country and, under "XRechnung", buyer reference and e-mail; with a buyer reference the
-   profile is XRechnung, which then also needs the buyer e-mail and the sender phone. A reference
-   shaped like a Leitweg-ID (`digits-alnum-2 digits`) must have correct check digits (ISO 7064
-   MOD 97-10); the spike's sample `04011000-12345-34` does not, `04011000-12345-03` does. A buyer
-   address needs a postcode. The options, including the service period as dates and the BT-120
-   text, are stored in `payload_json["einvoice"]`; migration 15 adds `invoices.einvoice` ('',
-   `en16931`, `xrechnung`) and recreates `invoices_immutable` with it. A Stornorechnung of an
-   e-invoice takes over its profile and buyer data (type 384 with BG-3, and `refund`). Golden XML
-   in `tests/fixtures/einvoice_out/`; regenerate with `INVOICES_UPDATE_GOLDEN=1`.
-   **Switched off** (`ISSUING_ENABLED = False`, the form section is hidden and the server refuses
-   the checkbox): the `einvoice` column is immutable, so no row may claim an e-invoice before its
-   XML is archived. Step 2 switches it on. **No "XML herunterladen" yet:** an XML rebuilt on
-   request is not an archived document; for an XRechnung buyer the XML is the invoice, so the
-   download comes with archiving in step 2.
-   Validated locally (KoSIT 1.6.3 with configuration 2026-08-31, Mustang 2.27.0): the three golden
-   files, an XRechnung with a service period, an invoice and a Stornorechnung to AT with USt-IdNr.
-   KoSIT accepts both XRechnung files; Mustang finds all valid, with the known warning
-   PEPPOL-EN16931-R008 (empty `ApplicableHeaderTradeDelivery`) on EN 16931 files with a service
-   period or without a date.
+   `vat_id`, optional and checked when `sender.toml` is loaded; the IBAN is now upper-cased and
+   checked with ISO 13616 MOD 97 there too.
+   The form has the opt-in checkbox, the buyer country, a free **"Bestellnummer / Referenz des
+   Kunden"** (BT-13, `BuyerOrderReferencedDocument`; never checked beyond length and control
+   characters, never makes an XRechnung) and, under "XRechnung", the **Leitweg-ID** (BT-10) and the
+   buyer e-mail (BT-49). A Leitweg-ID is normalised (spaces removed, upper case) and must match
+   `Grob(-Fein)-Prüfziffer`, with or without Feinadressierung, with correct check digits (ISO 7064
+   MOD 97-10, over Grob- and Feinadressierung). The spike's sample `04011000-12345-34` is invalid,
+   `04011000-12345-03` is valid. A Leitweg-ID makes the invoice an XRechnung, which then also needs
+   the buyer e-mail and the sender phone. BT-13 rather than BT-10 for the order number: BT-10 is
+   the Leitweg-ID in XRechnung, and keeping one meaning per field avoids an order number ending up
+   where a public buyer's routing expects its Leitweg-ID.
+   A buyer postcode is required for XRechnung (BR-DE-9) and for German buyers; elsewhere EN 16931
+   leaves it optional, and the first word of "PLZ und Ort" counts as postcode if it contains a
+   digit (`1010 Wien`, `L-1234 Luxembourg`, but not `Dublin 2`).
+   With a service period BT-72 is its last day besides BG-14, so the delivery element is never
+   empty (PEPPOL-EN16931-R008). BT-20 uses the words of the PDF ("14 Tage netto, fällig bis …";
+   0 days: "Sofort fällig, ohne Abzug, am …"; Stornorechnung: the PDF's refund or "gegenstandslos"
+   note).
+   Control characters: every text field of the form (`archive._clean`, also the Storno reason)
+   turns vertical tab and form feed (Word's soft line break) into line breaks and refuses the
+   other characters XML 1.0 cannot carry, so none reaches the immutable `payload_json`; `build()`
+   refuses them as a backstop.
+   The options, including the service period as dates and the BT-120 text, are stored in
+   `payload_json["einvoice"]`; migration 15 adds `invoices.einvoice` ('', `en16931`,
+   `xrechnung`) and recreates `invoices_immutable` with it. A Stornorechnung of an e-invoice takes
+   over its profile and buyer data (type 384 with BG-3, and `refund`). Golden XML in
+   `tests/fixtures/einvoice_out/`; regenerate with `INVOICES_UPDATE_GOLDEN=1`.
+   **Switched off** (`ISSUING_ENABLED = False`): the form section is hidden, and the form parser,
+   `issue_invoice` and `cancel_invoice` refuse an e-invoice. The `einvoice` column is immutable, so
+   no row may claim an e-invoice before its XML is archived. Step 2 switches it on. **No "XML
+   herunterladen" yet:** an XML rebuilt on request is not an archived document; for an XRechnung
+   buyer the XML is the invoice, so the download comes with archiving in step 2.
+   Validated locally (KoSIT 1.6.3 with configuration 2026-08-31, Mustang 2.27.0) on all golden
+   files: KoSIT accepts the XRechnung files, Mustang finds all valid without warnings.
+   **For step 2:** the archived XML is the record. Verification, the download and the export must
+   use the archived bytes (and their SHA-256), never a rebuild through `from_payload`; a rebuild is
+   only a test that the builder still agrees. The Leitweg-ID and the order number are in the XML
+   only; step 2 should decide whether the PDF prints them too, so both representations carry the
+   same references.
 2. **Hybrid PDF and Storno (35, about 100 turns).** Add python3-pikepdf to the Dockerfile and
    pyproject, vendor `sRGB.icc`, add `attach_pikepdf` in `pdf.py` and use it in
    `archive.create_invoice` when opted in. A Stornorechnung of an e-invoice becomes an e-invoice

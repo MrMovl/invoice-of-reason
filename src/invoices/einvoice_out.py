@@ -22,7 +22,7 @@ from dataclasses import asdict, dataclass, fields
 from datetime import date
 from decimal import Decimal
 
-from .pdf import SMALL_BUSINESS_NOTE, Cancellation, InvoiceData, LineItem, Sender
+from .pdf import SMALL_BUSINESS_NOTE, Cancellation, InvoiceData, LineItem, Sender, format_amount, format_date
 
 # Off until build step 2 archives the hybrid PDF with the XML. The `einvoice` column of an invoice
 # is immutable: a row marked as e-invoice must never exist without its XML in the archive.
@@ -70,8 +70,12 @@ EMAIL_RE = re.compile(r"[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[^@\s<>\"',;]+")
 PHONE_RE = re.compile(r"\+?[0-9][0-9 ()/.\-]{4,29}")
 VAT_ID_RE = re.compile(r"[A-Z]{2}[0-9A-Z+*.]{2,12}")
 DE_VAT_ID_RE = re.compile(r"DE[0-9]{9}")
-# A Leitweg-ID: Grobadressierung, Feinadressierung, two check digits (KoSIT Leitweg-ID 2.0).
-LEITWEG_RE = re.compile(r"([0-9]{2,12})-([0-9A-Za-z]{1,30})-([0-9]{2})")
+# A Leitweg-ID: Grobadressierung, optional Feinadressierung, two check digits (KoSIT Leitweg-ID
+# 2.0). Matched after removing spaces and upper-casing.
+LEITWEG_RE = re.compile(r"([0-9]{2,12})(?:-([0-9A-Z]{1,30}))?-([0-9]{2})")
+# Characters XML 1.0 cannot carry (tab, LF and CR are allowed). A value containing one would make
+# the document not well-formed. archive._clean refuses them in the form already.
+INVALID_XML_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff\ufffe\uffff]")
 
 
 class EInvoiceError(ValueError):
@@ -88,7 +92,8 @@ class Options:
     service_from: date                 # BT-72, or BT-73 with service_to
     service_to: date | None = None     # BT-74
     buyer_country: str = "DE"          # BT-55
-    buyer_reference: str = ""          # BT-10, Leitweg-ID for public buyers, XRechnung BR-DE-15
+    leitweg_id: str = ""               # BT-10, public buyers; makes it an XRechnung (BR-DE-15)
+    order_reference: str = ""          # BT-13, the customer's order number or reference
     buyer_email: str = ""              # BT-49, XRechnung (PEPPOL-EN16931-R010)
     refund: bool = False               # Stornorechnung only: the original was paid
     exemption_reason: str = EXEMPTION_REASON  # BT-120 as written into this invoice
@@ -105,7 +110,8 @@ class Options:
             service_from=date.fromisoformat(raw["service_from"]),
             service_to=date.fromisoformat(raw["service_to"]) if raw.get("service_to") else None,
             buyer_country=raw.get("buyer_country") or "DE",
-            buyer_reference=raw.get("buyer_reference") or "",
+            leitweg_id=raw.get("leitweg_id") or "",
+            order_reference=raw.get("order_reference") or "",
             buyer_email=raw.get("buyer_email") or "",
             refund=bool(raw.get("refund")),
             exemption_reason=raw.get("exemption_reason") or EXEMPTION_REASON,
@@ -142,16 +148,28 @@ def leitweg_check_digits(coarse: str, fine: str) -> int:
     return 98 - int(digits + "00") % 97
 
 
-def parse_buyer_reference(value: str | None) -> str:
+def parse_leitweg_id(value: str | None) -> str:
+    """A Leitweg-ID as the public buyer gives it, with or without Feinadressierung
+    (04011000-12345-03, 04011000-45), spaces removed, letters upper-cased, check digits verified."""
+    lid = "".join((value or "").split()).upper()
+    if not lid:
+        return ""
+    m = LEITWEG_RE.fullmatch(lid)
+    if not m:
+        raise EInvoiceError(f"„{lid[:60]}“ ist keine gültige Leitweg-ID (Aufbau z. B. 04011000-12345-03). "
+                            "Eine Bestellnummer gehört in „Bestellnummer / Referenz des Kunden“.")
+    if leitweg_check_digits(m.group(1), m.group(2) or "") != int(m.group(3)):
+        raise EInvoiceError(f"Leitweg-ID „{lid}“: die Prüfziffer stimmt nicht. Bitte die Angabe des "
+                            "Auftraggebers prüfen.")
+    return lid
+
+
+def parse_order_reference(value: str | None) -> str:
     ref = _one_line(value)
     if len(ref) > 100:
-        raise EInvoiceError("Käuferreferenz / Leitweg-ID ist zu lang (max. 100 Zeichen).")
-    if any(ord(c) < 32 for c in ref):
-        raise EInvoiceError("Käuferreferenz / Leitweg-ID enthält ungültige Zeichen.")
-    m = LEITWEG_RE.fullmatch(ref)
-    if m and leitweg_check_digits(m.group(1), m.group(2)) != int(m.group(3)):
-        raise EInvoiceError(f"Leitweg-ID „{ref}“: die Prüfziffer stimmt nicht. Bitte die Angabe des "
-                            "Auftraggebers prüfen.")
+        raise EInvoiceError("Bestellnummer / Referenz des Kunden ist zu lang (max. 100 Zeichen).")
+    if INVALID_XML_CHARS.search(ref):
+        raise EInvoiceError("Bestellnummer / Referenz des Kunden enthält unzulässige Steuerzeichen.")
     return ref
 
 
@@ -159,8 +177,12 @@ def split_city(city: str, country: str = "DE") -> tuple[str, str]:
     """The app keeps postcode and city in one field: '12345 Musterstadt' -> ('12345',
     'Musterstadt'). A German postcode has five digits; elsewhere the first word with a digit counts
     as postcode ('1010 Wien'). Without one the whole text is the city."""
-    pattern = r"\s*(\d{5})\s+(.+?)\s*" if country == "DE" else r"\s*(\S*\d\S*)\s+(.+?)\s*"
-    m = re.fullmatch(pattern, city)
+    if country == "DE":
+        m = re.fullmatch(r"\s*(\d{5})\s+(.+?)\s*", city)
+    else:
+        # The postcode comes first in most of Europe ('1010 Wien', 'L-1234 Luxembourg'); a first
+        # word without a digit ('Dublin 2') means no postcode is recognised.
+        m = re.fullmatch(r"\s*((?=\S*\d)[0-9A-Za-z-]{2,10})\s+(.+?)\s*", city)
     return (m.group(1), m.group(2)) if m else ("", city.strip())
 
 
@@ -187,29 +209,37 @@ def check_sender(sender: Sender, profile: str) -> None:
 
 def parse_form(form, customer_city: str, service_from: date, service_to: date | None) -> Options | None:
     """The e-invoice fields of the new-invoice form: None unless "E-Rechnung" is ticked. With a
-    buyer reference the profile is XRechnung, which also needs the buyer's e-mail address. The
+    Leitweg-ID the profile is XRechnung, which also needs the buyer's e-mail address. The
     sender data is checked when the invoice is issued (`check_sender`)."""
     if not form.get("einvoice"):
         return None
     if not ISSUING_ENABLED:
         raise EInvoiceError("E-Rechnungen können noch nicht erzeugt werden.")
     country = parse_country(form.get("buyer_country"), "Land des Kunden")
-    reference = parse_buyer_reference(form.get("buyer_reference"))
-    profile = XRECHNUNG if reference else EN16931
+    leitweg_id = parse_leitweg_id(form.get("leitweg_id"))
+    order_reference = parse_order_reference(form.get("order_reference"))
+    profile = XRECHNUNG if leitweg_id else EN16931
     email = parse_email(form.get("buyer_email"), "E-Mail-Adresse des Kunden")
     if profile == XRECHNUNG and not email:
         raise EInvoiceError("Für eine XRechnung ist die E-Mail-Adresse des Kunden nötig.")
-    if not split_city(customer_city, country)[0]:
-        raise EInvoiceError("Für eine E-Rechnung muss „PLZ und Ort“ des Kunden mit Postleitzahl angegeben sein"
-                            + (" (z. B. „24103 Kiel“)." if country == "DE" else "."))
+    # A postcode is required by XRechnung (BR-DE-9) and expected for every German address; for
+    # other countries EN 16931 leaves it optional.
+    if (profile == XRECHNUNG or country == "DE") and not split_city(customer_city, country)[0]:
+        raise EInvoiceError(("Für eine XRechnung" if profile == XRECHNUNG else "Für eine E-Rechnung")
+                            + " muss „PLZ und Ort“ des Kunden mit Postleitzahl angegeben sein"
+                            + (" (z. B. „24103 Kiel“)." if country == "DE" else " (z. B. „1010 Wien“)."))
     return Options(profile=profile, service_from=service_from,
                    service_to=service_to if service_to and service_to != service_from else None,
-                   buyer_country=country, buyer_reference=reference, buyer_email=email)
+                   buyer_country=country, leitweg_id=leitweg_id, order_reference=order_reference,
+                   buyer_email=email)
 
 
 # ── XML ───────────────────────────────────────────────────────────────────
 
 def _el(parent, tag: str, text: str | None = None, **attrib) -> ET.Element:
+    for value in (text or "", *attrib.values()):
+        if INVALID_XML_CHARS.search(value):
+            raise EInvoiceError(f"Unzulässiges Steuerzeichen in {tag.split(':')[1]}: {value[:40]!r}")
     ns, name = tag.split(":")
     el = ET.SubElement(parent, f"{{{NSMAP[ns]}}}{name}", attrib)
     if text is not None:
@@ -235,6 +265,18 @@ def _address(party, street: str, city: str, country: str) -> None:
     _el(addr, "ram:LineOne", street)                                        # BT-35 / BT-50
     _el(addr, "ram:CityName", city_name)                                    # BT-37 / BT-52
     _el(addr, "ram:CountryID", country)                                     # BT-40 / BT-55
+
+
+def payment_terms(data: InvoiceData, cancellation: Cancellation | None = None) -> str:
+    """BT-20 in the words of the PDF: its "Zahlungsziel" line, or for a Stornorechnung its
+    closing note. Zero days reads as due at once rather than "0 Tage netto"."""
+    if cancellation:
+        if cancellation.refund:
+            return f"Der Betrag von {format_amount(abs(data.amount))} wird erstattet."
+        return f"Die Rechnung Nr. {cancellation.original_number} ist damit gegenstandslos."
+    if data.payment_days == 0:
+        return f"Sofort fällig, ohne Abzug, am {format_date(data.due_date)}"
+    return f"{data.payment_days} Tage netto, fällig bis {format_date(data.due_date)}"
 
 
 def build(data: InvoiceData, sender: Sender, options: Options, cancellation: Cancellation | None = None,
@@ -281,8 +323,8 @@ def build(data: InvoiceData, sender: Sender, options: Options, cancellation: Can
             "ram:LineTotalAmount", _amount(item.amount))                    # BT-131
 
     agreement = _el(tx, "ram:ApplicableHeaderTradeAgreement")
-    if options.buyer_reference:
-        _el(agreement, "ram:BuyerReference", options.buyer_reference)        # BT-10
+    if options.leitweg_id:
+        _el(agreement, "ram:BuyerReference", options.leitweg_id)             # BT-10
     seller = _el(agreement, "ram:SellerTradeParty")
     # BR-CO-26 wants BT-29, BT-30 or BT-31; the Steuernummer as BT-32 does not count. Without a
     # USt-IdNr the FeRD § 19 sample repeats the Steuernummer as seller identifier BT-29.
@@ -304,11 +346,15 @@ def build(data: InvoiceData, sender: Sender, options: Options, cancellation: Can
     _address(buyer, data.customer_street, data.customer_city, options.buyer_country)  # BG-8
     if options.buyer_email:
         _el(_el(buyer, "ram:URIUniversalCommunication"), "ram:URIID", options.buyer_email, schemeID="EM")  # BT-49
+    if options.order_reference:
+        _el(_el(agreement, "ram:BuyerOrderReferencedDocument"), "ram:IssuerAssignedID",
+            options.order_reference)                                         # BT-13
 
     delivery = _el(tx, "ram:ApplicableHeaderTradeDelivery")
-    if options.service_to is None:
-        _date(_el(delivery, "ram:ActualDeliverySupplyChainEvent"), "ram:OccurrenceDateTime",
-              options.service_from)                                          # BT-72
+    # BT-72 is the service date, or with a period (BG-14 below) its last day, so the delivery
+    # element is never empty (PEPPOL-EN16931-R008).
+    _date(_el(delivery, "ram:ActualDeliverySupplyChainEvent"), "ram:OccurrenceDateTime",
+          options.service_to or options.service_from)                        # BT-72
 
     settlement = _el(tx, "ram:ApplicableHeaderTradeSettlement")
     _el(settlement, "ram:InvoiceCurrencyCode", "EUR")                        # BT-5
@@ -334,11 +380,8 @@ def build(data: InvoiceData, sender: Sender, options: Options, cancellation: Can
         _date(billing, "ram:StartDateTime", options.service_from)            # BT-73
         _date(billing, "ram:EndDateTime", options.service_to)                # BT-74
     terms = _el(settlement, "ram:SpecifiedTradePaymentTerms")
-    if cancellation:
-        _el(terms, "ram:Description",
-            "Erstattung des bezahlten Betrags." if cancellation.refund else "Kein Zahlungsausgleich.")  # BT-20
-    else:
-        _el(terms, "ram:Description", f"Zahlbar innerhalb von {data.payment_days} Tagen ohne Abzug.")  # BT-20
+    _el(terms, "ram:Description", payment_terms(data, cancellation))        # BT-20
+    if not cancellation:
         _date(terms, "ram:DueDateDateTime", data.due_date)                   # BT-9
     sums = _el(settlement, "ram:SpecifiedTradeSettlementHeaderMonetarySummation")  # BG-22
     _el(sums, "ram:LineTotalAmount", _amount(total))                         # BT-106

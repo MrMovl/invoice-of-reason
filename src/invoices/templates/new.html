@@ -47,15 +47,18 @@
     <label>Land des Kunden <small>(ISO-Code)</small>
       <input name="buyer_country" value="{{ form.buyer_country or 'DE' }}" maxlength="2" pattern="[A-Za-z0-9]{2}" autocapitalize="characters">
     </label>
-    <details class="span-2 number-override" {{ 'open' if form.buyer_reference or form.buyer_email }}>
+    <label>Bestellnummer / Referenz des Kunden <small>(optional)</small>
+      <input name="order_reference" value="{{ form.order_reference or '' }}" maxlength="100">
+    </label>
+    <details class="span-2 number-override" {{ 'open' if form.leitweg_id or form.buyer_email }}>
       <summary>XRechnung (öffentliche Auftraggeber)</summary>
-      <label>Leitweg-ID / Käuferreferenz
-        <input name="buyer_reference" value="{{ form.buyer_reference or '' }}" maxlength="100">
+      <label>Leitweg-ID
+        <input name="leitweg_id" value="{{ form.leitweg_id or '' }}" maxlength="60" placeholder="z. B. 04011000-12345-03">
       </label>
       <label>E-Mail-Adresse des Kunden
         <input name="buyer_email" type="email" value="{{ form.buyer_email or '' }}" maxlength="200">
       </label>
-      <p class="hint">Mit einer Leitweg-ID wird die E-Rechnung als XRechnung erzeugt. Dafür sind die E-Mail-Adresse des Kunden und eine Telefonnummer in den Absenderdaten (phone in config/sender.toml) nötig.</p>
+      <p class="hint">Mit einer Leitweg-ID wird die E-Rechnung als XRechnung erzeugt. Dafür sind die E-Mail-Adresse des Kunden und eine Telefonnummer in den Absenderdaten (phone in config/sender.toml) nötig. Eine Bestellnummer ist keine Leitweg-ID.</p>
     </details>
   </fieldset>
   {% endif %}

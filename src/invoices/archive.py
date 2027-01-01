@@ -323,8 +323,23 @@ def payload_einvoice(row) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+# Characters XML 1.0 cannot carry and no printed text needs. Vertical tab and form feed (Word pastes
+# a soft line break as \x0b) become line breaks; tab, LF and CR stay. Everything the form records
+# ends up in the immutable payload_json and, for an e-invoice, in its XML.
+_SOFT_BREAKS = str.maketrans({"\x0b": "\n", "\x0c": "\n", "\u2028": "\n", "\u2029": "\n"})
+
+
+def control_free(value: str, label: str) -> str:
+    """Line endings unified, soft breaks made line breaks, other control characters refused."""
+    value = value.replace("\r\n", "\n").replace("\r", "\n").translate(_SOFT_BREAKS)
+    if einvoice_out.INVALID_XML_CHARS.search(value):
+        raise ArchiveError(f"{label} enthält unzulässige Steuerzeichen (z. B. aus einer kopierten Vorlage). "
+                           "Bitte den Text neu eingeben.")
+    return value
+
+
 def _clean(value: str | None, label: str, max_len: int, required: bool = True) -> str:
-    value = (value or "").replace("\r\n", "\n").strip()
+    value = control_free(value or "", label).strip()
     if required and not value:
         raise ArchiveError(f"{label} fehlt.")
     if len(value) > max_len:
@@ -459,6 +474,8 @@ def issue_invoice(
 
     yearlock.check_new_invoice(conn, inp.issue_date)
     if inp.einvoice is not None:
+        if not einvoice_out.ISSUING_ENABLED:
+            raise ArchiveError("E-Rechnungen können noch nicht erzeugt werden.")
         try:
             einvoice_out.check_sender(sender, inp.einvoice.profile)
         except einvoice_out.EInvoiceError as e:
@@ -711,7 +728,7 @@ def verify_all(conn: sqlite3.Connection, archive_dir: Path) -> list[tuple[str, s
 def cancel_unsent(conn: sqlite3.Connection, invoice_id: int, reason: str) -> None:
     """Cancel an invoice that never reached the customer: status and reason, no document. Only for
     unpaid invoices; a paid invoice has reached the customer by definition."""
-    reason = reason.replace("\r\n", "\n").strip()
+    reason = control_free(reason, "Grund").strip()
     if not reason:
         raise ArchiveError("Grund für die Stornierung fehlt.")
     row = conn.execute("SELECT kind, status FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
@@ -738,7 +755,7 @@ def cancel_invoice(
     from .pdf import Cancellation
 
     issue_date = issue_date or date.today()
-    reason = reason.replace("\r\n", "\n").strip()
+    reason = control_free(reason, "Grund").strip()
     if not reason:
         raise ArchiveError("Grund für die Stornierung fehlt.")
     if len(reason) > 500:
@@ -791,6 +808,9 @@ def cancel_invoice(
     if original_einvoice and orig["einvoice"]:
         # The Stornorechnung of an e-invoice is one too, of the same profile and to the same buyer
         # (docs/EINVOICE-ISSUE.md): type 384 with a reference to the original.
+        if not einvoice_out.ISSUING_ENABLED:
+            raise ArchiveError("Die Rechnung ist eine E-Rechnung, ihre Stornorechnung wäre auch eine; "
+                               "E-Rechnungen können derzeit nicht erzeugt werden.")
         payload["einvoice"] = {**original_einvoice, "refund": refund}
         try:
             einvoice_out.check_sender(sender, orig["einvoice"])

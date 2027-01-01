@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import MISSING, dataclass, fields
 from pathlib import Path
@@ -81,8 +82,20 @@ def load_sender(path: Path) -> Sender:
     if missing:
         raise ConfigError(f"{path}: fehlende Felder in [sender]: {', '.join(missing)}")
     values = {n: str(raw[n]).strip() for n in required}
+    values["iban"] = _iban(path, values["iban"])
     values.update(_optional_sender_fields(path, raw))
     return Sender(**values)
+
+
+def _iban(path: Path, raw: str) -> str:
+    """Upper-cased with the spacing kept as written (it is printed), checked with ISO 13616 MOD 97:
+    a typo in the IBAN would send the customer's payment nowhere."""
+    iban = " ".join(raw.split()).upper()
+    compact = iban.replace(" ", "")
+    if not re.fullmatch(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}", compact) or int(
+            "".join(str(int(c, 36)) for c in compact[4:] + compact[:4])) % 97 != 1:
+        raise ConfigError(f"{path}: iban = {raw!r} ist keine gültige IBAN (Prüfziffer oder Aufbau falsch).")
+    return iban
 
 
 def _optional_sender_fields(path: Path, raw: dict) -> dict:

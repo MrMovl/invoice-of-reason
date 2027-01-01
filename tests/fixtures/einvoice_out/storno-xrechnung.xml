@@ -111,7 +111,7 @@
         <ram:RateApplicablePercent>0</ram:RateApplicablePercent>
       </ram:ApplicableTradeTax>
       <ram:SpecifiedTradePaymentTerms>
-        <ram:Description>Erstattung des bezahlten Betrags.</ram:Description>
+        <ram:Description>Der Betrag von 700,00 € wird erstattet.</ram:Description>
       </ram:SpecifiedTradePaymentTerms>
       <ram:SpecifiedTradeSettlementHeaderMonetarySummation>
         <ram:LineTotalAmount>-700.00</ram:LineTotalAmount>
