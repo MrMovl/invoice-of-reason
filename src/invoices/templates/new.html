@@ -47,8 +47,8 @@
     <label>Land des Kunden <small>(ISO-Code)</small>
       <input name="buyer_country" value="{{ form.buyer_country or 'DE' }}" maxlength="2" pattern="[A-Za-z0-9]{2}" autocapitalize="characters">
     </label>
-    <label>Bestellnummer / Referenz des Kunden <small>(optional)</small>
-      <input name="order_reference" value="{{ form.order_reference or '' }}" maxlength="100">
+    <label>Bestellnummer / Referenz des Kunden <small>(optional, eine Zeile auf der Rechnung: etwa 45 bis 70 Zeichen)</small>
+      <input name="order_reference" value="{{ form.order_reference or '' }}" maxlength="70">
     </label>
     <details class="span-2 number-override" {{ 'open' if form.leitweg_id or form.buyer_email }}>
       <summary>XRechnung (öffentliche Auftraggeber)</summary>

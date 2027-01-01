@@ -289,7 +289,7 @@ def test_issue_and_cancel_refuse_e_invoices_while_switched_off(store, monkeypatc
     with pytest.raises(archive.ArchiveError, match="noch nicht erzeugt"):
         archive.issue_invoice(conn, s.archive_dir, replace(inp, number="2026-002"), load_sender(s.sender_file),
                               s.retention_years)
-    with pytest.raises(archive.ArchiveError, match="derzeit nicht erzeugt"):
+    with pytest.raises(archive.ArchiveError, match="sobald es nach Behebung des Fehlers wieder eingeschaltet ist"):
         archive.cancel_invoice(conn, s.archive_dir, inv, "Grund", load_sender(s.sender_file), s.retention_years,
                                issue_date=date(2026, 9, 20))
     assert conn.execute("SELECT COUNT(*) FROM invoices").fetchone()[0] == 1
@@ -301,7 +301,7 @@ def test_issue_and_cancel_refuse_e_invoices_while_switched_off(store, monkeypatc
     ({"leitweg_id": "04011000-12345-34"}, "Prüfziffer stimmt nicht"),
     ({"leitweg_id": "04011000-76"}, "trotzdem verwenden"),  # without Feinadressierung: a warning
     ({"leitweg_id": "Bestellung 4711"}, "keine gültige Leitweg-ID"),
-    ({"order_reference": "x" * 101}, "zu lang"),
+    ({"order_reference": "x" * 71}, "zu lang"),
     ({"order_reference": "PO\x01"}, "unzulässige Steuerzeichen"),
     ({"leitweg_id": LEITWEG}, "XRechnung ist die E-Mail-Adresse des Kunden nötig"),
     ({"leitweg_id": LEITWEG, "buyer_email": "keine-adresse"}, "keine gültige E-Mail-Adresse"),

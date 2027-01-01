@@ -193,8 +193,9 @@ def leitweg_warning(lid: str) -> str | None:
 
 def parse_order_reference(value: str | None) -> str:
     ref = _one_line(value)
-    if len(ref) > 100:
-        raise EInvoiceError("Bestellnummer / Referenz des Kunden ist zu lang (max. 100 Zeichen).")
+    # 70: the most that can fit the row on the PDF (pdf.reference_size measures the real width).
+    if len(ref) > 70:
+        raise EInvoiceError("Bestellnummer / Referenz des Kunden ist zu lang (max. 70 Zeichen).")
     if INVALID_XML_CHARS.search(ref):
         raise EInvoiceError("Bestellnummer / Referenz des Kunden enthält unzulässige Steuerzeichen.")
     return ref

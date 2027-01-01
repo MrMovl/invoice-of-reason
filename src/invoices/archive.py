@@ -26,6 +26,8 @@ from .pdf import (
     Sender,
     format_amount,
     format_date,
+    LayoutOverflowError,
+    reference_size,
     render_invoice,
 )
 
@@ -232,13 +234,49 @@ def _write_once(archive_dir: Path, rel_path: str, data: bytes) -> None:
     target = archive_dir / rel_path
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with target.open("xb") as f:
+        f = target.open("xb")
+    except FileExistsError:
+        raise ArchiveError(f"Archivdatei existiert bereits: {rel_path}") from None
+    try:
+        with f:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-    except FileExistsError:
-        raise ArchiveError(f"Archivdatei existiert bereits: {rel_path}") from None
-    target.chmod(0o444)
+        target.chmod(0o444)
+    except BaseException:
+        # The file is ours (created just now by "xb"): a partial write must not block a retry.
+        target.unlink(missing_ok=True)
+        raise
+
+
+ORPHANS_DIR = ".orphans"
+
+
+def _move_orphans(conn: sqlite3.Connection, archive_dir: Path, rel_paths: list[str]) -> None:
+    """Move aside files no invoice refers to that sit where a new invoice's files go. They are left
+    by a crash between writing the files and the commit (the rollback cannot remove them). Each
+    move goes to `archive/.orphans/<UTC time>_<path>` and is logged in the system log, in its own
+    transaction, before the new invoice is written. A file a row refers to is never touched."""
+    moved = []
+    for rel in rel_paths:
+        target = archive_dir / rel
+        if not target.exists():
+            continue
+        if conn.execute("SELECT 1 FROM invoices WHERE pdf_path = ? OR xml_path = ?", (rel, rel)).fetchone():
+            continue  # a real archived document: _write_once refuses to overwrite it
+        stamp = db.now_iso()[:19].replace("-", "").replace(":", "")
+        dest = archive_dir / ORPHANS_DIR / f"{stamp}Z_{rel.replace('/', '_')}"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        n = 1
+        while dest.exists():
+            dest = dest.with_name(f"{stamp}Z-{n}_{rel.replace('/', '_')}")
+            n += 1
+        target.rename(dest)
+        moved.append(f"{rel} -> {dest.relative_to(archive_dir)} (sha256={sha256_file(dest)})")
+    if moved:
+        with conn:
+            db.add_system_event(conn, "archive_orphan",
+                                "Verwaiste Archivdatei ohne Rechnung verschoben: " + "; ".join(moved))
 
 
 @dataclass(frozen=True)
@@ -427,6 +465,15 @@ def parse_invoice_form(form) -> InvoiceInput:
         einvoice = einvoice_out.parse_form(form, customer_city, service_from, service_to)
     except einvoice_out.EInvoiceError as e:
         raise ArchiveError(str(e)) from None
+    if einvoice is not None:
+        # The references are printed on the PDF too: measure them with its font now, so a value
+        # that does not fit is refused here and not when the invoice is issued.
+        for label, value in printed_references(asdict(einvoice)):
+            try:
+                reference_size(label, value)
+            except LayoutOverflowError:
+                raise ArchiveError(f"{label} passt nicht in eine Zeile der Rechnung; bitte kürzen "
+                                   f"(je nach Zeichen passen etwa 45 bis 70).") from None
     return InvoiceInput(
         number=(form.get("number") or "").strip(),
         issue_date=issue_date,
@@ -593,9 +640,9 @@ def _einvoice_documents(payload: dict, pdf: bytes) -> tuple[bytes, bytes]:
     stored row gives the same bytes; that rebuild is only a check, the archive keeps these bytes."""
     try:
         xml = einvoice_out.from_payload(json.loads(json.dumps(payload, ensure_ascii=False, sort_keys=True)))
+        return xml, pdfa.make_hybrid(pdf, xml, payload["einvoice"]["profile"])
     except einvoice_out.EInvoiceError as e:
         raise ArchiveError(str(e)) from None
-    return xml, pdfa.make_hybrid(pdf, xml, payload["einvoice"]["profile"])
 
 
 def _record(conn, archive_dir: Path, rel_path: str, pdf: bytes, source: str, row: dict,
@@ -619,6 +666,7 @@ def _record(conn, archive_dir: Path, rel_path: str, pdf: bytes, source: str, row
         files.append((row["xml_path"], xml))
     cols = ", ".join(row)
     marks = ", ".join("?" for _ in row)
+    _move_orphans(conn, archive_dir, [path for path, _content in files])
     written = []
     try:
         cur = conn.execute(f"INSERT INTO invoices ({cols}) VALUES ({marks})", tuple(row.values()))
@@ -761,6 +809,14 @@ def verify_invoice(archive_dir: Path, row) -> str | None:
         problem = verify_file(archive_dir / xml_path, row["xml_sha256"], missing="XML fehlt")
         if problem:
             problem = f"E-Rechnung (XML): {problem}"
+    if problem is None and xml_path:
+        # Defence in depth: the XML in the hybrid PDF must be the archived XML, byte for byte.
+        try:
+            attached = pdfa.attached_xml((archive_dir / row["pdf_path"]).read_bytes())
+        except einvoice_out.EInvoiceError as e:
+            return f"E-Rechnung: {e}"
+        if attached is None or attached[1] != (archive_dir / xml_path).read_bytes():
+            problem = "E-Rechnung: die in der PDF eingebettete XML stimmt nicht mit der archivierten XML überein"
     return problem
 
 
@@ -856,8 +912,10 @@ def cancel_invoice(
         # The Stornorechnung of an e-invoice is one too, of the same profile and to the same buyer
         # (docs/EINVOICE-ISSUE.md): type 384 with a reference to the original.
         if not einvoice_out.ISSUING_ENABLED:
-            raise ArchiveError("Die Rechnung ist eine E-Rechnung, ihre Stornorechnung wäre auch eine; "
-                               "E-Rechnungen können derzeit nicht erzeugt werden.")
+            raise ArchiveError("Die Rechnung ist eine E-Rechnung, ihre Stornorechnung muss auch eine sein. "
+                               "Das Erzeugen von E-Rechnungen ist derzeit ausgeschaltet "
+                               "(einvoice_out.ISSUING_ENABLED); die Stornorechnung kann erstellt werden, "
+                               "sobald es nach Behebung des Fehlers wieder eingeschaltet ist.")
         payload["einvoice"] = {**original_einvoice, "refund": refund}
         try:
             einvoice_out.check_sender(sender, orig["einvoice"])

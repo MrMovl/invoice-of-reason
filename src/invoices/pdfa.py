@@ -21,7 +21,7 @@ import io
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from .einvoice_out import XRECHNUNG
+from .einvoice_out import XRECHNUNG, EInvoiceError
 
 ICC_PATH = Path(__file__).parent / "icc" / "sRGB.icc"  # Debian colord-data 1.4.7, CC0-1.0
 OUTPUT_CONDITION = "sRGB IEC61966-2.1"
@@ -106,7 +106,18 @@ def xmp_packet(info: dict[str, str], created: str, filename: str, level: str) ->
 
 
 def make_hybrid(pdf_bytes: bytes, xml: bytes, profile: str) -> bytes:
-    """The rendered invoice PDF as PDF/A-3b with `xml` embedded byte for byte."""
+    """The rendered invoice PDF as PDF/A-3b with `xml` embedded byte for byte. Any failure of
+    pikepdf/qpdf (or a missing package or ICC file) becomes an EInvoiceError, which the form
+    shows as a message; nothing has been archived at that point."""
+    try:
+        return _make_hybrid(pdf_bytes, xml, profile)
+    except EInvoiceError:
+        raise
+    except Exception as e:  # pikepdf.PdfError, OSError, ImportError, ...
+        raise EInvoiceError(f"Die E-Rechnung (PDF/A-3) konnte nicht erzeugt werden: {type(e).__name__}: {e}") from e
+
+
+def _make_hybrid(pdf_bytes: bytes, xml: bytes, profile: str) -> bytes:
     import pikepdf
     from pikepdf import Array, Dictionary, Name, String
 
@@ -133,12 +144,17 @@ def make_hybrid(pdf_bytes: bytes, xml: bytes, profile: str) -> bytes:
     return out.getvalue()
 
 
-def embedded_xml(pdf_bytes: bytes) -> tuple[str, bytes] | None:
-    """The embedded e-invoice of a hybrid, as (file name, bytes), or None."""
-    import pikepdf
+def attached_xml(pdf_bytes: bytes) -> tuple[str, bytes] | None:
+    """The XML attached to a hybrid this app made, as (file name, bytes), or None. (The receiving
+    side has its own `einvoice.embedded_xml`, via pdfdetach.) A PDF pikepdf cannot read raises
+    EInvoiceError."""
+    try:
+        import pikepdf
 
-    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
-        for name in ("factur-x.xml", "xrechnung.xml", "zugferd-invoice.xml"):
-            if name in pdf.attachments:
-                return name, pdf.attachments[name].get_file().read_bytes()
+        with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+            for name in ("factur-x.xml", "xrechnung.xml", "zugferd-invoice.xml"):
+                if name in pdf.attachments:
+                    return name, pdf.attachments[name].get_file().read_bytes()
+    except Exception as e:
+        raise EInvoiceError(f"Eingebettete XML nicht lesbar: {type(e).__name__}: {e}") from e
     return None

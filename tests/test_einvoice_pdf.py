@@ -12,7 +12,9 @@ from pathlib import Path
 import pikepdf
 import pytest
 
-from invoices import archive, backup, cli, db, einvoice, einvoice_out, export, extract, pdfa
+from reportlab.pdfbase import pdfmetrics
+
+from invoices import archive, backup, cli, db, einvoice, einvoice_out, export, extract, pdf, pdfa
 from invoices.config import load_sender, load_settings
 from invoices.pdf import LayoutOverflowError
 from tests.conftest import csrf_from, invoice_form
@@ -69,7 +71,7 @@ def test_en16931_invoice_archives_hybrid_pdf_and_xml(store):
     assert (r["pdf_sha256"], r["pdf_size"]) == (archive.sha256_bytes(pdf), len(pdf))
     assert (r["xml_sha256"], r["xml_size"]) == (archive.sha256_bytes(xml), len(xml))
     # The XML in the PDF, the archived XML and a rebuild from the record are the same bytes.
-    assert pdfa.embedded_xml(pdf) == ("factur-x.xml", xml)
+    assert pdfa.attached_xml(pdf) == ("factur-x.xml", xml)
     assert einvoice_out.from_payload(json.loads(r["payload_json"])) == xml
     # Both files are write-once.
     assert (s.archive_dir / r["xml_path"]).stat().st_mode & 0o777 == 0o444
@@ -112,7 +114,7 @@ def test_xrechnung_archives_xml_and_prints_the_references(store):
     inv = issue(s, conn, **einvoice_form(**XR))
     r = row(conn, inv)
     pdf, xml = files(s, r)
-    assert r["einvoice"] == "xrechnung" and pdfa.embedded_xml(pdf) == ("xrechnung.xml", xml)
+    assert r["einvoice"] == "xrechnung" and pdfa.attached_xml(pdf) == ("xrechnung.xml", xml)
     assert b"<fx:ConformanceLevel>XRECHNUNG</fx:ConformanceLevel>" in pdf
     text = extract.pdf_text(pdf)
     # Both halves carry the same references (BT-10, BT-13).
@@ -127,24 +129,94 @@ def test_einvoice_without_references_prints_no_reference_rows(store):
     assert " ".join(extract.pdf_text(pdf).split()).count("Leitweg-ID") == 0
 
 
-def test_long_reference_is_set_smaller_and_a_too_long_one_is_refused(store):
+def test_long_reference_is_set_smaller_and_a_too_long_one_is_refused_in_the_form(store):
     s, conn = store
     inv = issue(s, conn, **einvoice_form(order_reference="Bestellung 4500012345 vom 12.11.2026, Frau Mustermann"))
     assert "Frau Mustermann" in extract.pdf_text(files(s, row(conn, inv))[0])
-    with pytest.raises(LayoutOverflowError, match="zu lang"):
-        issue(s, conn, number="2026-002", **einvoice_form(order_reference="W" * 100))
-    assert conn.execute("SELECT COUNT(*) FROM invoices").fetchone()[0] == 1
+    # Refused when the form is parsed (also for the preview), not when the invoice is issued.
+    with pytest.raises(archive.ArchiveError, match="passt nicht in eine Zeile"):
+        archive.parse_invoice_form(invoice_form(**einvoice_form(order_reference="W" * 60)))
+    with pytest.raises(archive.ArchiveError, match="max. 70 Zeichen"):
+        archive.parse_invoice_form(invoice_form(**einvoice_form(order_reference="1" * 71)))
+    # Seventy narrow characters fit; the renderer keeps its own guard.
+    archive.parse_invoice_form(invoice_form(**einvoice_form(order_reference="1" * 70)))
+    with pytest.raises(LayoutOverflowError):
+        pdf.reference_size("Ihre Bestellnummer / Referenz", "W" * 60)
 
 
-def test_a_failed_xml_write_leaves_nothing(store):
+def test_every_valid_leitweg_id_fits_its_row():
+    # Longest Leitweg-ID: 12 digits, 30 characters of Feinadressierung, 2 check digits (KoSIT
+    # Formatspezifikation 2.0.2), written with the widest allowed character.
+    pdf.register_fonts()
+    widest = max("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+                 key=lambda ch: pdfmetrics.stringWidth(ch, "Poppins", 6))
+    pdf.reference_size("Leitweg-ID", widest * 12 + "-" + widest * 30 + "-" + widest * 2)
+
+
+@pytest.mark.parametrize("failing_call, name", [(1, "PDF"), (2, "XML")])
+def test_a_failed_write_removes_its_partial_file_so_a_retry_works(store, monkeypatch, failing_call, name):
     s, conn = store
-    target = s.archive_dir / "2026" / "Rechnung_2026-001_Nordlicht-Werkstatt-GmbH.xml"
-    target.parent.mkdir(parents=True)
-    target.write_bytes(b"in the way")
-    with pytest.raises(archive.ArchiveError, match="existiert bereits"):
+    calls = []
+    real_fsync = archive.os.fsync
+
+    def fsync(fd):
+        calls.append(fd)
+        if len(calls) == failing_call:
+            raise OSError(f"disk full ({name})")
+        real_fsync(fd)
+
+    monkeypatch.setattr(archive.os, "fsync", fsync)
+    with pytest.raises(OSError, match="disk full"):
         issue(s, conn, **einvoice_form())
     assert conn.execute("SELECT COUNT(*) FROM invoices").fetchone()[0] == 0
-    assert not (s.archive_dir / "2026" / "Rechnung_2026-001_Nordlicht-Werkstatt-GmbH.pdf").exists()
+    assert not any(p.is_file() for p in s.archive_dir.rglob("*"))
+    monkeypatch.setattr(archive.os, "fsync", real_fsync)
+    r = row(conn, issue(s, conn, **einvoice_form()))
+    assert archive.verify_invoice(s.archive_dir, r) is None
+
+
+def test_orphaned_files_of_a_crash_are_moved_aside_and_logged(store):
+    s, conn = store
+    base = s.archive_dir / "2026" / "Rechnung_2026-001_Nordlicht-Werkstatt-GmbH"
+    base.parent.mkdir(parents=True)
+    # What a process killed after writing the files and before the commit leaves behind.
+    base.with_suffix(".pdf").write_bytes(b"%PDF half")
+    base.with_suffix(".xml").write_bytes(b"<half/>")
+    r = row(conn, issue(s, conn, **einvoice_form()))
+    assert archive.verify_invoice(s.archive_dir, r) is None
+    orphans = sorted(p.name for p in (s.archive_dir / archive.ORPHANS_DIR).iterdir())
+    assert [n.split("_", 1)[1] for n in orphans] == [
+        "2026_Rechnung_2026-001_Nordlicht-Werkstatt-GmbH.pdf", "2026_Rechnung_2026-001_Nordlicht-Werkstatt-GmbH.xml"]
+    event = conn.execute("SELECT detail FROM system_events WHERE action = 'archive_orphan'").fetchone()[0]
+    assert "2026/Rechnung_2026-001_Nordlicht-Werkstatt-GmbH.pdf -> .orphans/" in event
+    assert archive.sha256_bytes(b"<half/>") in event
+    # A file an invoice refers to is never moved.
+    archive._move_orphans(conn, s.archive_dir, [r["pdf_path"], r["xml_path"]])
+    assert archive.verify_invoice(s.archive_dir, r) is None
+    assert len(list((s.archive_dir / archive.ORPHANS_DIR).iterdir())) == 2
+
+
+def test_a_pikepdf_failure_is_a_message_not_a_crash(store, monkeypatch):
+    s, conn = store
+
+    def broken(*_a, **_k):
+        raise pikepdf.PdfError("qpdf: broken xref")
+
+    monkeypatch.setattr(pikepdf, "open", broken)
+    with pytest.raises(archive.ArchiveError, match="PDF/A-3. konnte nicht erzeugt werden.*broken xref"):
+        issue(s, conn, **einvoice_form())
+    assert conn.execute("SELECT COUNT(*) FROM invoices").fetchone()[0] == 0
+    assert not any(p.is_file() for p in s.archive_dir.rglob("*"))
+
+
+def test_a_pikepdf_failure_is_flashed_in_the_web_form(app, logged_in, monkeypatch):
+    def broken(*_a, **_k):
+        raise pikepdf.PdfError("qpdf: broken xref")
+
+    monkeypatch.setattr(pikepdf, "open", broken)
+    page = logged_in.get("/invoices/new").get_data(as_text=True)
+    resp = logged_in.post("/invoices", data={**invoice_form(**einvoice_form()), "csrf_token": csrf_from(page)})
+    assert resp.status_code == 400 and "konnte nicht erzeugt werden" in resp.get_data(as_text=True)
 
 
 # ── Stornorechnung ────────────────────────────────────────────────────────
@@ -156,7 +228,7 @@ def test_stornorechnung_of_an_einvoice_is_a_hybrid_too(store, extra, name):
     r = row(conn, cancel(s, conn, inv))
     pdf, xml = files(s, r)
     assert r["xml_path"] == r["pdf_path"].removesuffix(".pdf") + ".xml" and r["xml_path"].startswith("2026/Storno")
-    assert pdfa.embedded_xml(pdf) == (name, xml)
+    assert pdfa.attached_xml(pdf) == (name, xml)
     parsed = einvoice.from_pdf(pdf)
     assert (parsed.type_code, str(parsed.payable)) == ("384", "-700.00")
     assert "<ram:IssuerAssignedID>2026-001</ram:IssuerAssignedID>" in xml.decode()
@@ -178,6 +250,19 @@ def test_verify_detects_a_changed_or_missing_xml(store, capsys):
     assert cli.main(["verify"]) == 1
     path.unlink()
     assert archive.verify_all(conn, s.archive_dir) == [("2026-001", "E-Rechnung (XML): XML fehlt")]
+
+
+def test_verify_compares_the_xml_inside_the_pdf_with_the_archived_xml(store):
+    s, conn = store
+    r = dict(row(conn, issue(s, conn, **einvoice_form())))
+    pdf_bytes, xml = files(s, r)
+    # A PDF whose attachment is another XML, recorded with a matching PDF hash: only the
+    # comparison of the two XMLs can notice.
+    swapped = pdfa.make_hybrid(pdf_bytes, xml.replace(b"700.00", b"7.00"), "en16931")
+    (s.archive_dir / "swapped.pdf").write_bytes(swapped)
+    r.update(pdf_path="swapped.pdf", pdf_sha256=archive.sha256_bytes(swapped))
+    assert archive.verify_invoice(s.archive_dir, r) == (
+        "E-Rechnung: die in der PDF eingebettete XML stimmt nicht mit der archivierten XML überein")
 
 
 def test_backup_and_restore_test_include_the_xml(store):
@@ -311,7 +396,7 @@ def test_sample_documents_for_the_validators(store, tmp_path):
     docs["storno-xrechnung"] = cancel(s, conn, docs["xrechnung"])
     for name, inv in docs.items():
         pdf, xml = files(s, row(conn, inv))
-        assert pdfa.embedded_xml(pdf)[1] == xml
+        assert pdfa.attached_xml(pdf)[1] == xml
         if out:
             Path(out).mkdir(parents=True, exist_ok=True)
             (Path(out) / f"{name}.pdf").write_bytes(pdf)

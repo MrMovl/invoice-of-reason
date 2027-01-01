@@ -247,7 +247,7 @@ Weights sum to 100. The turn counts are rough estimates for one agent each.
    same references.
 2. **Hybrid PDF, archive and Storno (35, about 140 turns). Done.** `python3-pikepdf` in the
    Dockerfile runtime stage (the test stage inherits it) and pyproject; `sRGB.icc` vendored in
-   `src/invoices/icc/` with its CC0 note. `src/invoices/pdfa.py` (`make_hybrid`, `embedded_xml`)
+   `src/invoices/icc/` with its CC0 note. `src/invoices/pdfa.py` (`make_hybrid`, `attached_xml`)
    post-processes the reportlab PDF: XMP (PDF/A-3b, Factur-X fields and extension schema, values
    taken from the Info dictionary), sRGB output intent, the XML with `/AFRelationship
    /Alternative`, in `/Names/EmbeddedFiles` and `/AF`; saved with `deterministic_id` and without
@@ -274,6 +274,18 @@ Weights sum to 100. The turn counts are rough estimates for one agent each.
    warning the user can confirm ("Leitweg-ID trotzdem verwenden"); the confirmation is noted in
    the `created` event. A three-part mismatch stays refused. Typographic hyphens (U+2010 to U+2014,
    U+2212, as in some published lists) are read as `-`.
+   **Switching it off again** (`ISSUING_ENABLED = False`, e.g. after a bug in the XML) also
+   blocks the Stornorechnung of an existing e-invoice, on purpose: it must be an e-invoice too
+   (question 2), and a plain Storno of an e-invoice would be the wrong document. The refusal says
+   so; the remedy is to fix the bug and switch issuing back on, then cancel. A wrong e-invoice that
+   was not yet sent can still be cancelled without a document ("nicht versandt").
+   **Review fixes:** a failed write (e.g. `fsync`) removes its partial file, so a retry works; files
+   left by a crash between writing and commit, which no row refers to, are moved to
+   `archive/.orphans/` and logged (`archive_orphan`, Verfahrensdokumentation 4.5); any pikepdf or
+   qpdf failure becomes a form message; the order reference is limited to 70 characters and
+   measured with the PDF font when the form is parsed (the longest valid Leitweg-ID always fits),
+   so the renderer's `LayoutOverflowError` is only a backstop; `invoices verify` also compares the
+   XML embedded in the archived PDF with the archived XML.
    **Known gap:** with 0 payment days the PDF prints "0 Tage netto" while BT-20 says "Sofort fällig";
    changing the PDF text would change the bytes of plain PDFs, so it is left for a separate change.
 3. **CI validation (25, about 60 turns).** Generate samples from the real code paths (invoice,

@@ -205,6 +205,22 @@ def register_fonts() -> None:
     _fonts_registered = True
 
 
+REFERENCE_WIDTH = CW - 73 * mm  # value column of a meta row
+
+
+def reference_size(label: str, value: str) -> float:
+    """The font size (8 down to 6 pt) at which a reference row's value fits its column, measured
+    with the font the PDF uses. Raises LayoutOverflowError if it does not fit even at 6 pt; the
+    invoice form calls this too, so a too long reference is refused when it is entered."""
+    register_fonts()
+    size = 8
+    while pdfmetrics.stringWidth(value, "Poppins", size) > REFERENCE_WIDTH and size > 6:
+        size -= 0.5
+    if pdfmetrics.stringWidth(value, "Poppins", size) > REFERENCE_WIDTH:
+        raise LayoutOverflowError(f"{label} ist zu lang für eine Zeile der Rechnung.")
+    return size
+
+
 # ── Helper: wave lines ─────────────────────────────────────────────────────
 def draw_waves(c, x, y, width, n=3, amp=1.8, wl=22 * mm, gap=3.5):
     c.saveState()
@@ -507,10 +523,7 @@ def render_invoice(data: InvoiceData, sender: Sender, cancellation: Cancellation
         if (label, value) in references:
             # A long customer reference is set smaller to fit its row. The other rows are left
             # exactly as they always were.
-            while c.stringWidth(value, font, size) > CW - 73 * mm and size > 6:
-                size -= 0.5
-            if c.stringWidth(value, font, size) > CW - 73 * mm:
-                raise LayoutOverflowError(f"{label} ist zu lang für eine Zeile der Rechnung.")
+            size = reference_size(label, value)
         c.setFont(font, size)
         c.drawString(LM + 70 * mm, cur - 4.5 * mm, value)
         cur -= row_h

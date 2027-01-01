@@ -310,6 +310,7 @@ mit ihr geprüft.
 | `trigger_missing` | beim Start fehlende Schutz-Trigger (werden wiederhergestellt; der Eintrag bleibt als Hinweis auf einen Eingriff) |
 | `year_locked` | `<Jahr> abgeschlossen` bzw. `erneut abgeschlossen`, Grund, ggf. Abgabedatum der EÜR |
 | `year_unlocked` | `<Jahr> wieder geöffnet`, Grund |
+| `archive_orphan` | Archivdateien ohne Rechnung (nach einem Abbruch zwischen Schreiben und Speichern) nach `archive/.orphans/` verschoben: alter Pfad, neuer Pfad, SHA-256 (Teil 4.5) |
 
 ### control_runs – Kontrollprotokoll
 
