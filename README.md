@@ -217,6 +217,14 @@ GitHub Actions only check; they never build for or deploy to the server.
 
 - **CI** (`.github/workflows/ci.yml`): every pull request and push to `main` runs
   `docker build --target test .`, the test suite against the Debian packages of the runtime image.
+- **E-invoice validation** (`.github/workflows/einvoice.yml`): on pull requests and pushes to
+  `main` that touch `src/invoices/`, the Dockerfile or the e-invoice scripts, it issues sample
+  e-invoices through the real code (`scripts/einvoice-samples.py`, Dockerfile stage
+  `einvoice-samples`) and checks them with Mustang (ZUGFeRD / Factur-X, veraPDF PDF/A-3b) and the
+  KoSIT validator with the XRechnung configuration (`scripts/einvoice-validate.sh`, jars pinned by
+  SHA-256 and cached). Any invalid file fails the job; the reports are uploaded on failure. Local
+  run and how to bump the validator versions: [docs/EINVOICE-ISSUE.md](docs/EINVOICE-ISSUE.md),
+  "Validation".
 - **CodeQL** (`.github/workflows/codeql.yml`): static analysis of the Python code on pull requests,
   on `main` and weekly. Findings appear under the repository's Security tab.
 - **Security** (`.github/workflows/security.yml`): weekly (or by hand via "Run workflow") it builds

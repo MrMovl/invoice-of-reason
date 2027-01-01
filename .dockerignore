@@ -3,4 +3,5 @@
 !tests
 !config/sender.example.toml
 !pyproject.toml
+!scripts/einvoice-samples.py
 **/__pycache__

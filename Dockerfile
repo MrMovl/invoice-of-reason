@@ -39,6 +39,16 @@ HEALTHCHECK --interval=60s --timeout=5s --start-period=30s \
 CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "1", "--threads", "4", "--timeout", "60", \
      "--access-logfile", "-", "invoices:create_app()"]
 
+# E-invoice samples for the validators in CI (scripts/einvoice-validate.sh): issues a fixed set
+# through the real code paths and exports the PDFs and XMLs, no Java in any image:
+#   docker build --target einvoice-samples --output type=local,dest=out/einvoice .
+FROM runtime AS einvoice-samples-build
+COPY scripts/einvoice-samples.py ./scripts/
+RUN python3 scripts/einvoice-samples.py /tmp/samples
+
+FROM scratch AS einvoice-samples
+COPY --from=einvoice-samples-build /tmp/samples /
+
 # Test stage: `docker build --target test .` runs the suite against the Debian packages.
 FROM runtime AS test
 USER root
