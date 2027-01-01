@@ -17,6 +17,10 @@ on:
   push:
     branches: [main]
     paths: *paths
+  # Weekly as well: the sample stage installs the current Debian packages (reportlab, pikepdf),
+  # which can change the PDFs without any change in this repository.
+  schedule:
+    - cron: "43 5 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -50,6 +54,8 @@ jobs:
           path: ~/.cache/einvoice-validators
           key: ${{ steps.versions.outputs.key }}
       - name: Validate
+        env:
+          EINVOICE_EXPECT: "5,5,2" # PDFs, XMLs, XRechnung XMLs from scripts/einvoice-samples.py
         run: scripts/einvoice-validate.sh out/einvoice out/reports
       - name: Upload samples and reports
         if: failure()

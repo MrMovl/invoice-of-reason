@@ -177,7 +177,8 @@ Downloads, all pinned with SHA-256 in `scripts/einvoice-validate.sh` (GitHub rel
 
 The workflow `.github/workflows/einvoice.yml` runs on pull requests and pushes to `main` that touch
 `src/invoices/**`, the Dockerfile, `.dockerignore`, the example sender, the two scripts or the
-workflow itself (and by hand via "Run workflow"):
+workflow itself, weekly (the sample stage installs the current Debian packages, which can change
+the PDFs on their own) and by hand via "Run workflow":
 
 1. `docker build --target einvoice-samples --output type=local,dest=out/einvoice .` runs
    `scripts/einvoice-samples.py` in the runtime image (Debian packages, pikepdf). It issues through
@@ -187,25 +188,35 @@ workflow itself (and by hand via "Run workflow"):
    buyer, an XRechnung with Leitweg-ID, order reference and period, and the Storno of the EN 16931
    and the XRechnung invoice. Out come 5 PDFs and 5 XMLs. Java never enters an image.
 2. `actions/setup-java` (Temurin 21 JRE) and `actions/cache` for `~/.cache/einvoice-validators`,
-   keyed on `scripts/einvoice-validate.sh --versions`.
+   keyed on `scripts/einvoice-validate.sh --versions` (the three versions and a hash of the three
+   checksums).
 3. `scripts/einvoice-validate.sh out/einvoice out/reports` downloads missing jars, checks every
-   jar's SHA-256 on every run (a cache hit too; a mismatch deletes the file and fails), runs Mustang
-   on all files (for PDFs with veraPDF PDF/A-3b) and KoSIT on the XMLs with the XRechnung guideline
-   ID. Any invalid result or reject fails the job; the table goes to the job summary. On failure
+   jar's SHA-256 on every run (a cache hit too; a mismatch downloads once more and fails if the new
+   copy does not match either), runs Mustang on all files (for PDFs with veraPDF PDF/A-3b) and KoSIT
+   on the XMLs with the XRechnung guideline ID. `EINVOICE_EXPECT=5,5,2` makes it fail unless there
+   are exactly 5 PDFs, 5 XMLs and 2 XRechnung XMLs. Any invalid result, KoSIT reject or non-zero
+   KoSIT exit fails the job; the table goes to the job summary. On failure
    the samples and reports are uploaded as the artifact `einvoice-validation` (14 days).
 
 Runtime: about 2 to 3 minutes, mostly the image build (apt) and about 35 s of validation
 (Mustang about 3 s per file, KoSIT one run for both XMLs); the first run also downloads 70 MB.
 
-Run it locally (Java 17 or newer, curl, unzip):
+Run it locally (Java 17 or newer, curl, unzip or the JDK's `jar`):
 
 ```sh
 docker build --target einvoice-samples --output type=local,dest=out/einvoice .
-scripts/einvoice-validate.sh out/einvoice out/reports
+EINVOICE_EXPECT=5,5,2 scripts/einvoice-validate.sh out/einvoice out/reports
 ```
 
-Without a local Java: `docker run --rm -v "$PWD":/w -w /w eclipse-temurin:21-jre bash -c
-'apt-get update -qq && apt-get install -y -qq unzip && scripts/einvoice-validate.sh out/einvoice'`.
+Without a local Java, as your own user so `out/` is not owned by root and the jars stay in
+`~/.cache/einvoice-validators` (the JDK image, because its `jar` unpacks the configuration):
+
+```sh
+mkdir -p ~/.cache/einvoice-validators
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e EINVOICE_TOOLS=/tools \
+  -v ~/.cache/einvoice-validators:/tools -v "$PWD":/w -w /w eclipse-temurin:21-jdk \
+  scripts/einvoice-validate.sh out/einvoice out/reports
+```
 
 **Bumping a validator** (by hand, there is no Dependabot for release assets): look at the releases
 of the three repositories above. In `scripts/einvoice-validate.sh` change the version

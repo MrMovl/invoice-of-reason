@@ -13,6 +13,7 @@ pikepdf); in CI it runs in the Dockerfile stage `einvoice-samples`.
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import tempfile
 from datetime import date
@@ -75,6 +76,13 @@ CANCEL = {"storno-en16931": "en16931", "storno-xrechnung": "xrechnung"}
 
 def main(out: Path) -> int:
     tmp = Path(tempfile.mkdtemp(prefix="einvoice-samples-"))
+    try:
+        return issue_samples(out, tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def issue_samples(out: Path, tmp: Path) -> int:
     os.environ.update({
         "INVOICES_DATA_DIR": str(tmp / "data"),
         "INVOICES_BACKUP_DIR": str(tmp / "backups"),
@@ -102,6 +110,7 @@ def main(out: Path) -> int:
                                            sender, s.retention_years, issue_date=date(2026, 9, 20))
 
     out.mkdir(parents=True, exist_ok=True)
+    profiles = []
     for name, invoice_id in ids.items():
         row = conn.execute("SELECT * FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
         pdf = (s.archive_dir / row["pdf_path"]).read_bytes()
@@ -110,10 +119,15 @@ def main(out: Path) -> int:
         if attached is None or attached[1] != xml:
             print(f"{name}: the XML in the PDF differs from the archived XML", file=sys.stderr)
             return 1
+        profiles.append(row["einvoice"])
         (out / f"{name}.pdf").write_bytes(pdf)
         (out / f"{name}.xml").write_bytes(xml)
         print(f"{name}: {row['number']} {row['einvoice']} -> {name}.pdf, {name}.xml")
     conn.close()
+    # The workflow expects exactly this set (EINVOICE_EXPECT for scripts/einvoice-validate.sh).
+    if len(profiles) != 5 or profiles.count("xrechnung") != 2:
+        print(f"expected 5 samples, 2 of them XRechnung, got {profiles}", file=sys.stderr)
+        return 1
     return 0
 
 
